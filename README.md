@@ -2,7 +2,7 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.1.7 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**0.1.8 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
 
 ## What's implemented
 
@@ -25,7 +25,7 @@ Controls: D-pad up/down and left/right source, LB/RB page, X source, Y ready fil
 
 Rollback from a terminal: run the installed anberhub/update.sh --rollback. This restores the previous version and disables auto-update until the app-owned auto-update.disabled marker is removed. Updates are validated against SHA256 over HTTPS; the manifest is not separately signed yet.
 
-To undo the Sonic R12 test, close the game and use a file manager or SFTP to copy sonic-dx.aarch64.before-r12 over sonic-dx.aarch64 inside the installed sonicdx folder. Keep the backup. If two installations are found, or the installed executable has an unknown digest, use the manual ZIP instead. Back up your save before trying any new game build.
+To undo the Sonic R12 test, close the game and use a file manager or SFTP to copy sonic-dx.aarch64.before-r12 over sonic-dx.aarch64 inside the installed sonicdx folder. Keep the backup. Case aliases on the same SD card are deduplicated by filesystem identity. If two distinct installations are found, or the installed executable has an unknown digest, use the manual ZIP instead. Back up your save before trying any new game build.
 
 ## Build and tests
 

@@ -65,7 +65,12 @@ static fs::path sonicInstall(const fs::path& catalog){
         std::error_code ec;
         if(!fs::is_regular_file(p/"sonic-dx.aarch64",ec)||ec||fs::is_symlink(p,ec)||ec||fs::is_symlink(p/"sonic-dx.aarch64",ec)||ec)continue;
         auto resolved=fs::canonical(p,ec);if(ec)continue;
-        if(!result.empty()&&result!=resolved)return {};
+        if(!result.empty()){
+            // exFAT and other case-insensitive SD filesystems may resolve
+            // "ports" and "Ports" to the same directory with different strings.
+            if(!fs::equivalent(result,resolved,ec)||ec)return {};
+            continue;
+        }
         result=resolved;
     }
     return result;
