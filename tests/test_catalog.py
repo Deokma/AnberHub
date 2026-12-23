@@ -18,4 +18,18 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             write_catalog(r,Path(d));self.assertEqual(json.loads((Path(d)/"catalog.json").read_text())["entries"][0]["id"],"ob:example")
             self.assertTrue((Path(d)/"catalog.tsv").read_text().startswith("ANBERHUB\t1"))
+    def test_deokma_catalog(self):
+        from sync_catalog import deokma_ports
+        import hashlib
+        entries=deokma_ports()
+        self.assertEqual(len(entries),5)
+        by_id={e["id"]:e for e in entries}
+        self.assertEqual(set(by_id),{"deokma:everlastingsummer","deokma:sonicdx","deokma:graveyardkeeper","deokma:tinybunny","deokma:harrypotter"})
+        for key in ("deokma:graveyardkeeper","deokma:tinybunny","deokma:harrypotter"):
+            self.assertEqual(by_id[key]["url"],"")
+        e=by_id["deokma:everlastingsummer"]
+        raw=(Path(__file__).resolve().parents[1]/"docs/download/ports/everlastingsummer.zip").read_bytes()
+        self.assertEqual(len(raw),e["size"])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),e["checksum"])
+
 if __name__=="__main__": unittest.main()

@@ -36,6 +36,16 @@ cp "$FIXTURES/$(basename "$url")" "$out"
         self.run_script(script,"queue",d,"demo.zip",link,len(payload),hashlib.md5(payload).hexdigest(),ok=False)
         self.run_script(script,"queue",d,"../bad.zip",link,len(payload),hashlib.md5(payload).hexdigest(),ok=False)
         self.run_script(script,"queue",d,"bad.zip","https://example.com/bad.zip",len(payload),"0"*32,ok=False)
+    def test_own_download(self):
+        d=self.base/"downloads"
+        payload=b"fake public port fixture";(self.assets/"everlastingsummer.zip").write_bytes(payload)
+        script=ROOT/"device/manage.sh";link="https://deokma.github.io/AnberHub/download/ports/everlastingsummer.zip"
+        self.run_script(script,"own",d,"everlastingsummer.zip",link,len(payload),"0"*64,ok=False)
+        self.assertFalse((d/"everlastingsummer.zip").exists())
+        self.run_script(script,"own",d,"everlastingsummer.zip",link,len(payload),hashlib.sha256(payload).hexdigest())
+        self.assertEqual((d/"everlastingsummer.zip").read_bytes(),payload)
+        self.run_script(script,"own",d,"everlastingsummer.zip","https://example.com/everlastingsummer.zip",len(payload),hashlib.sha256(payload).hexdigest(),ok=False)
+
     def test_updater(self):
         app=self.base/"app";app.mkdir();versions=app/"versions";versions.mkdir()
         script=app/"update.sh";shutil.copyfile(ROOT/"device/update.sh",script)

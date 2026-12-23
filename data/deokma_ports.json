@@ -1,0 +1,67 @@
+[
+  {
+    "id": "deokma:everlastingsummer",
+    "source": "Deokma",
+    "title": "Everlasting Summer",
+    "kind": "Bring your own game files",
+    "status": "Playable",
+    "compatible": "RG40XX H / Knulli tested",
+    "size": 888036,
+    "checksum": "22b92f3b97732f8fb2e5ec8b1a7dfb00f55966f7e0f14f107b2bb1d6e93b892f",
+    "package": "everlastingsummer.zip",
+    "url": "https://deokma.github.io/AnberHub/download/ports/everlastingsummer.zip",
+    "info": "https://github.com/Deokma/portmaster-everlasting-summer"
+  },
+  {
+    "id": "deokma:sonicdx",
+    "source": "Deokma",
+    "title": "Sonic Adventure DX",
+    "kind": "Native ARM64 preview",
+    "status": "Porting",
+    "compatible": "RG40XX H / muOS",
+    "size": 2411696,
+    "checksum": "a3c79412716c1f78d68640deeec8e86172fe9b330e7f9b04e09a092bb1f6573b",
+    "package": "sonicdx-muos-r11-author-preview.zip",
+    "url": "https://github.com/Deokma/SonicDXRecomp/releases/download/r11-preview/sonicdx-muos-r11-author-preview.zip",
+    "info": "https://github.com/Deokma/SonicDXRecomp"
+  },
+  {
+    "id": "deokma:graveyardkeeper",
+    "source": "Deokma",
+    "title": "Graveyard Keeper",
+    "kind": "Native Linux experiment",
+    "status": "Porting",
+    "compatible": "RG40XX H / testing",
+    "size": 0,
+    "checksum": "",
+    "package": "",
+    "url": "",
+    "info": "https://deokma.github.io/ports/#graveyardkeeper"
+  },
+  {
+    "id": "deokma:tinybunny",
+    "source": "Deokma",
+    "title": "Tiny Bunny",
+    "kind": "Ren'Py port",
+    "status": "Porting",
+    "compatible": "RG40XX H / testing",
+    "size": 0,
+    "checksum": "",
+    "package": "",
+    "url": "",
+    "info": "https://deokma.github.io/ports/#tinybunny"
+  },
+  {
+    "id": "deokma:harrypotter",
+    "source": "Deokma",
+    "title": "Harry Potter and the Philosopher's Stone (PS2)",
+    "kind": "Native PS2 recompile",
+    "status": "Porting",
+    "compatible": "RG40XX H / Knulli tested",
+    "size": 0,
+    "checksum": "",
+    "package": "",
+    "url": "",
+    "info": "https://github.com/Deokma/harry-potter-ps2-linux-port"
+  }
+]

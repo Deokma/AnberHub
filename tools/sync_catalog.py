@@ -73,10 +73,19 @@ def write_catalog(entries,out):
     (out/"catalog.tsv").write_text("ANBERHUB\t1\n"+"\n".join("\t".join(text(x[f],4096) for f in FIELDS) for x in entries)+"\n",encoding="utf-8",newline="\n")
     print(f"Catalog: {len(entries)} entries; {sum(e['source']=='PortMaster' for e in entries)} PortMaster, {sum(e['source']=='OldBits' for e in entries)} OldBits")
 
+
+def deokma_ports():
+    path=Path(__file__).resolve().parents[1]/"data/deokma_ports.json"
+    entries=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(entries,list): raise ValueError("Invalid Deokma catalogue")
+    for e in entries:
+        if e.get("source")!="Deokma" or not all(f in e for f in FIELDS): raise ValueError("Invalid Deokma entry")
+    return entries
+
 def main():
     p=argparse.ArgumentParser();p.add_argument("--out",type=Path,default=Path("docs"));p.add_argument("--portmaster",type=Path);p.add_argument("--oldbits",type=Path);a=p.parse_args()
     pm=portmaster(a.portmaster.read_bytes() if a.portmaster else fetch(PM));ob=oldbits(a.oldbits.read_bytes() if a.oldbits else fetch(OB))
     if (len(pm)<100 and not a.portmaster) or (len(ob)<5 and not a.oldbits): raise ValueError("Unexpected empty upstream catalog")
-    write_catalog(pm+ob,a.out)
+    write_catalog(pm+ob+deokma_ports(),a.out)
 
 if __name__=="__main__": main()

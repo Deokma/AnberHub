@@ -2,11 +2,13 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.1.0 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**0.1.1 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
 
 ## What's implemented
 
-- Official PortMaster catalog and public OldBits metadata, with source filters, ready-to-run filter and keyboard search.
+- Official PortMaster catalog, public OldBits metadata and Deokma Ports with source filters, ready-to-run filter and keyboard search.
+- Classic 2008 glass/Aero theme, antialiased DejaVu Sans font, animated selection and game detail transitions; five own-port covers.
+- Deokma port ZIPs: Everlasting Summer from the public source revision bd3ff4b (Knulli-tested; muOS pending) and Sonic DX R11 preview can be downloaded directly into anberhub/downloads for manual installation. No game files included. Harry Potter, Graveyard Keeper and Tiny Bunny are listed as porting, no published build yet.
 - Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34), without a Python runtime on the handheld.
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
 - Compatible official PortMaster package queue: choose A, confirm, stream into the detected existing muOS PortMaster autoinstall folder, validate size and upstream MD5, then atomically publish the ZIP. Existing files are never overwritten. PortMaster handles the actual install and runtime dependencies.
@@ -17,7 +19,7 @@ Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / mu
 
 Download [AnberHub-muOS-preview.zip](https://deokma.github.io/AnberHub/download/AnberHub-muOS-preview.zip). Extract **both** AnberHub.sh and the sibling anberhub directory into the muOS Ports folder, then launch AnberHub. A supported PortMaster autoinstall directory and curl, sha256sum, tar are required for installation/updating; browsing works offline. The app does not install firmware or fetch commercial game content.
 
-Controls: D-pad up/down, LB/RB page, X source, Y ready filter, Start refresh, A queue, B back/cancel. Keyboard: arrows, PageUp/Down, Tab, F6, F5, Enter and Escape. Hardware controller mapping remains to be verified on device.
+Controls: D-pad up/down and left/right source, LB/RB page, X source, Y ready filter, Start refresh, A queue, B back/cancel. Keyboard: arrows, PageUp/Down, Tab, F6, F5, Enter and Escape. Hardware controller mapping remains to be verified on device.
 
 Rollback from a terminal: run the installed anberhub/update.sh --rollback. This restores the previous version and disables auto-update until the app-owned auto-update.disabled marker is removed. Updates are validated against SHA256 over HTTPS; the manifest is not separately signed yet.
 
