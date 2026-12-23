@@ -1,16 +1,53 @@
 'use strict';
-const q=document.querySelector('#query'),source=document.querySelector('#source'),kind=document.querySelector('#kind'),cards=document.querySelector('#cards'),more=document.querySelector('#more');
-let entries=[],limit=36;
+const q=document.querySelector('#query'),kind=document.querySelector('#kind'),cards=document.querySelector('#cards'),more=document.querySelector('#more');
+const tabs=[...document.querySelectorAll('#sources button')];
+const PAGE=24;
+let entries=[],found=[],rendered=0,source='',timer;
 const el=(tag,cls,text)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(text)a.textContent=text;return a;};
-function render(){
- const needle=q.value.trim().toLowerCase();
- const found=entries.filter(e=>(!source.value||source.value===e.source)&&(!needle||e.title.toLowerCase().includes(needle))&&(!kind.value||(kind.value==='ready'?e.kind==='Ready to run':e.compatible==='RG40XX H / muOS')));
- document.querySelector('#results').textContent=found.length+' results';cards.replaceChildren();
- for(const entry of found.slice(0,limit)){
-  const a=el('article','card');if(entry.source==='Deokma'){const key=entry.id.slice(7);if(['everlastingsummer','graveyardkeeper','harrypotter','sonicdx','tinybunny'].includes(key)){const img=el('img','port-cover');img.src='https://deokma.github.io/assets/img/port-'+key+'-cover.webp';img.alt=entry.title+' cover';img.loading='lazy';a.append(img);}}a.append(el('span','tag',entry.source),el('h3','',entry.title),el('div','meta',entry.kind+' • '+entry.status),el('div','meta',entry.compatible));
-  const l=el('a','','Project information ↗');l.href=entry.info;l.target='_blank';l.rel='noopener noreferrer';a.append(l);
-  if((entry.source==='PortMaster'||entry.source==='Deokma')&&entry.package&&entry.url){const b=el('a','',entry.source==='Deokma'?'Download port ZIP ↗':'Official port package ↗');b.href=entry.url;b.target='_blank';b.rel='noopener noreferrer';a.append(b);} cards.append(a);
- }more.hidden=limit>=found.length;
+const makeLink=(text,url)=>{const a=el('a','',text);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;};
+const own=new Set(['everlastingsummer','graveyardkeeper','harrypotter','sonicdx','tinybunny']);
+function coverUrl(e){
+ if(e.source==='Deokma'&&own.has(e.id.slice(7)))return 'covers/'+e.id.slice(7)+'.webp';
+ if(e.source==='PortMaster'&&typeof e.cover==='string'&&/^https:\/\/raw\.githubusercontent\.com\/PortsMaster\/PortMaster-(?:New|Releases)\/refs\/heads\/main\/ports\/[A-Za-z0-9._+-]+\/[A-Za-z0-9._+-]+\.(?:png|jpe?g|webp)$/i.test(e.cover))return e.cover;
+ if(e.source==='OldBits'&&/^ob:[A-Za-z0-9_-]+$/.test(e.id))return 'https://oldbits.net/media/covers/'+e.id.slice(3)+'_lb.webp';
+ return '';
 }
-for(const input of [q,source,kind])input.addEventListener(input===q?'input':'change',()=>{limit=36;render();});more.addEventListener('click',()=>{limit+=36;render();});
-fetch('./catalog.json').then(r=>{if(!r.ok)throw Error('catalog unavailable');return r.json();}).then(data=>{if(data.schema!==1||!Array.isArray(data.entries))throw Error('schema');entries=data.entries;document.querySelector('#counts').textContent=entries.length+' catalog entries • '+entries.filter(e=>e.source==='PortMaster').length+' PortMaster • '+entries.filter(e=>e.source==='OldBits').length+' OldBits • '+entries.filter(e=>e.source==='Deokma').length+' Deokma';render();}).catch(()=>{document.querySelector('#counts').textContent='Catalog unavailable. Try again later.';});
+function makeCard(entry,index){
+ const a=el('article','card'),frame=el('div','cover');frame.dataset.source=entry.source;
+ const url=coverUrl(entry);
+ if(url){
+  const image=el('img');image.alt=entry.title+' artwork';image.width=320;image.height=200;
+  image.loading=index<8?'eager':'lazy';image.decoding='async';image.fetchPriority=index<4?'high':'low';
+  image.addEventListener('load',()=>{image.decode().catch(()=>{}).then(()=>{if(image.isConnected)image.classList.add('loaded');});},{once:true});
+  image.addEventListener('error',()=>image.remove(),{once:true});
+  image.src=url;frame.append(image);
+ }
+ a.append(frame,el('h3','',entry.title),el('div','meta',entry.source+' · '+entry.status),el('div','meta',entry.kind),el('div','meta',entry.compatible));
+ const links=el('div','actions');links.append(makeLink('Details ↗',entry.info));
+ if((entry.source==='PortMaster'||entry.source==='Deokma')&&entry.package&&entry.url)links.append(makeLink('Download ZIP ↗',entry.url));
+ a.append(links);return a;
+}
+function append(){
+ const end=Math.min(rendered+PAGE,found.length),fragment=document.createDocumentFragment();
+ for(let i=rendered;i<end;i++)fragment.append(makeCard(found[i],i));
+ cards.append(fragment);rendered=end;more.hidden=rendered>=found.length;
+ document.querySelector('#results').textContent=rendered+' of '+found.length+' games';
+ document.querySelector('#empty').hidden=found.length!==0;
+}
+function filter(){
+ const needle=q.value.trim().toLowerCase();
+ found=entries.filter(e=>(!source||source===e.source)&&(!needle||e.title.toLowerCase().includes(needle))&&(!kind.value||(kind.value==='ready'?e.kind==='Ready to run':e.compatible==='RG40XX H / muOS')));
+ rendered=0;document.querySelector("main").scrollTop=0;cards.replaceChildren();append();
+}
+for(const button of tabs)button.addEventListener('click',()=>{
+ source=button.dataset.source;for(const b of tabs)b.setAttribute('aria-pressed',String(b===button));
+ const name=source==='Deokma'?'Deokma Ports':source||'All games';
+ document.querySelector('#heading').textContent=name;document.querySelector('#location').textContent=name;filter();
+});
+q.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(filter,100);});kind.addEventListener('change',filter);more.addEventListener('click',append);
+fetch('./catalog.json').then(r=>{if(!r.ok)throw Error('catalog unavailable');return r.json();}).then(data=>{
+ if(data.schema!==1||!Array.isArray(data.entries))throw Error('schema');
+ entries=data.entries;
+ for(const b of tabs)b.querySelector('small').textContent=b.dataset.source?entries.filter(e=>e.source===b.dataset.source).length:entries.length;
+ document.querySelector('#counts').textContent=entries.length+' games in the library';filter();
+}).catch(()=>{document.querySelector('#counts').textContent='Catalog unavailable. Try again later.';document.querySelector('#results').textContent='Unavailable';});

@@ -9,6 +9,20 @@ PM = "https://raw.githubusercontent.com/PortsMaster/PortMaster-Info/main/ports.j
 OB = "https://oldbits.net/catalog"
 FIELDS = ("id","source","title","kind","status","compatible","size","checksum","package","url","info")
 SAFE_PACKAGE = re.compile(r"[A-Za-z0-9._+-]+\.zip\Z", re.I)
+SAFE_ART = re.compile(r"[A-Za-z0-9._+-]+\.(?:png|jpe?g|webp)\Z", re.I)
+
+def port_art(name, url, attr):
+    # The source repo comes from the validated official package URL.
+    if not url: return ""
+    repo = urlparse(url).path.split("/")[2]
+    image = attr.get("image") or {}
+    if not isinstance(image, dict): return ""
+    covers = image.get("covers") or []
+    candidates = (covers if isinstance(covers,list) else []) + [image.get("thumbnail"),image.get("screenshot")]
+    for item in candidates:
+        if isinstance(item,str) and SAFE_ART.fullmatch(item):
+            return f"https://raw.githubusercontent.com/PortsMaster/{repo}/refs/heads/main/ports/{name[:-4].lower()}/{item}"
+    return ""
 
 def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"AnberHub-catalog/0.1"}),timeout=30) as r:
@@ -39,7 +53,7 @@ def portmaster(raw):
         compatible=any(x in ("rg40xx-h:ALL","rg40xx-h:muos") for x in attr.get("avail") or [])
         size=src.get("size",0); check=src.get("md5") or ""; url=package_url(src.get("url"),name)
         yes=compatible and url and isinstance(size,int) and 0<size<=4*1024**3 and isinstance(check,str) and re.fullmatch(r"[a-fA-F0-9]{32}",check)
-        out.append(dict(id="pm:"+name.lower(),source="PortMaster",title=title,kind="Ready to run" if attr.get("rtr") is True else "Game files required",status="Available",compatible="RG40XX H / muOS" if compatible else "Not verified",size=size if yes else 0,checksum=check.lower() if yes else "",package=url.rsplit("/",1)[-1] if yes else "",url=url if yes else "",info="https://portmaster.games/"))
+        out.append(dict(id="pm:"+name.lower(),source="PortMaster",title=title,kind="Ready to run" if attr.get("rtr") is True else "Game files required",status="Available",compatible="RG40XX H / muOS" if compatible else "Not verified",size=size if yes else 0,checksum=check.lower() if yes else "",package=url.rsplit("/",1)[-1] if yes else "",url=url if yes else "",info="https://portmaster.games/port/?name="+name[:-4].lower(),cover=port_art(name,url,attr)))
     return out
 
 class OldBitsCatalog(HTMLParser):

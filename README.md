@@ -13,7 +13,7 @@ Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / mu
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
 - Compatible official PortMaster package queue: choose A, confirm, stream into the detected existing muOS PortMaster autoinstall folder, validate size and upstream MD5, then atomically publish the ZIP. Existing files are never overwritten. PortMaster handles the actual install and runtime dependencies.
 - HTTPS release manifest, SHA256 validation, staged app updates on launch, retained previous version, and rollback. Only known files of older AnberHub-owned releases are cleaned; saves, ROMs and other ports are untouched.
-- Independent [GitHub Pages](https://deokma.github.io/AnberHub/) catalog and ARM64 preview download. Metadata refreshes daily.
+- Independent [GitHub Pages](https://deokma.github.io/AnberHub/) Explorer-style library: floating Aurora wallpaper, fixed-size artwork slots, asynchronous decoding, lazy loading, and incremental results. Own-port WebP covers are local; upstream artwork is displayed from the original services when available. Metadata refreshes daily.
 
 ## Install the preview (experimental)
 
