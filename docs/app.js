@@ -36,6 +36,7 @@ function makeCard(entry,index){
  a.append(frame,el('h3','',entry.title),el('div','meta',entry.source+' · '+entry.status),el('div','meta',entry.kind),el('div','meta',entry.compatible));
  const links=el('div','actions');links.append(makeLink('Details ↗',entry.info));
  if((entry.source==='PortMaster'||entry.source==='Deokma')&&entry.package&&entry.url)links.append(makeLink('Download ZIP ↗',entry.url));
+ if(entry.id==='deokma:sonicdx'&&entry.package==='sonicdx-muos-r12-ui-cache-preview.zip')links.append(makeLink('R12 source ↗','https://deokma.github.io/AnberHub/download/ports/sonicdx-muos-r12-ui-cache-source.tar.gz'));
  a.append(links);return a;
 }
 function append(){

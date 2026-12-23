@@ -46,6 +46,43 @@ cp "$FIXTURES/$(basename "$url")" "$out"
         self.assertEqual((d/"everlastingsummer.zip").read_bytes(),payload)
         self.run_script(script,"own",d,"everlastingsummer.zip","https://example.com/everlastingsummer.zip",len(payload),hashlib.sha256(payload).hexdigest(),ok=False)
 
+    def test_sonic_update(self):
+        # The real R12 binary is verified by the system sha256sum. Only the
+        # deliberately synthetic R11 fixture gets a mock legacy digest.
+        d=self.base/"sonicdx";d.mkdir()
+        old=b"test-only R11 executable"
+        bin=d/"sonic-dx.aarch64";bin.write_bytes(old)
+        (d/"saves").mkdir();(d/"saves/game.gci").write_bytes(b"save")
+        (d/"data").mkdir();(d/"data/disc.rvz").write_bytes(b"own game")
+        prev=d/"sonic-dx.aarch64.before-r12"
+        payload=(ROOT/"docs/download/ports/sonic-dx-r12-ui-cache.aarch64").read_bytes()
+        fixture=self.assets/"sonic-dx-r12-ui-cache.aarch64"
+        # SHA fixture is only used for the former executable and its backup.
+        real=shutil.which("sha256sum")
+        helper=self.bin/"sha256sum"
+        helper.write_text("#!/bin/sh\nif [ -f \"$1\" ] && [ \"$(wc -c < \"$1\")\" = 24 ] && [ \"$(cat \"$1\")\" = 'test-only R11 executable' ]; then printf '%s  %s\\n' b81e37c9f54252b05b644a12b1d6d21a984428c75ca9988168288398c14c9ebf \"$1\"; else exec '"+real+"' \"$@\"; fi\n")
+        helper.chmod(0o755)
+        script=ROOT/"device/manage.sh"
+        fixture.write_bytes(bytes(len(payload)))
+        self.run_script(script,"sonic-update",d,ok=False)
+        self.assertEqual(bin.read_bytes(),old);self.assertFalse(prev.exists())
+        fixture.write_bytes(payload)
+        prev.write_bytes(b"another backup")
+        self.run_script(script,"sonic-update",d,ok=False)
+        self.assertEqual(prev.read_bytes(),b"another backup");self.assertEqual(bin.read_bytes(),old)
+        prev.unlink()
+        self.run_script(script,"sonic-update",d)
+        self.assertEqual(bin.read_bytes(),payload);self.assertEqual(prev.read_bytes(),old)
+        self.assertEqual((d/"saves/game.gci").read_bytes(),b"save")
+        self.assertEqual((d/"data/disc.rvz").read_bytes(),b"own game")
+        fixture.unlink()
+        self.run_script(script,"sonic-update",d)
+        self.assertEqual(prev.read_bytes(),old)
+        bin.write_bytes(b"unknown build")
+        self.run_script(script,"sonic-update",d,ok=False)
+        self.assertEqual(bin.read_bytes(),b"unknown build")
+        self.assertFalse(any(d.glob(".anberhub-*")))
+
     def test_updater(self):
         app=self.base/"app";app.mkdir();versions=app/"versions";versions.mkdir()
         script=app/"update.sh";shutil.copyfile(ROOT/"device/update.sh",script)

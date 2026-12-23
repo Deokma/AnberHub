@@ -7,6 +7,7 @@ lib="$gfx/usr/lib/aarch64-linux-gnu"
 export LD_LIBRARY_PATH="$sdk/hostlib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p "$root/build/arm64"
 python3 "$root/tools/generate_artwork_urls.py"
+python3 "$root/tools/generate_link_recipes.py"
 image_sdk="${ANBERHUB_IMAGE_SDK:-$HOME/.cache/anberhub-image-sdk}/libwebp-1.6.0-linux-aarch64"
 test -f "$image_sdk/lib/libwebp.a" || { echo "Run tools/setup-image-sdk.sh first"; exit 2; }
 "$sdk/root/usr/bin/aarch64-linux-gnu-g++-11" --sysroot="$sdk/root" -std=c++17 -O2 -mcpu=cortex-a53 \

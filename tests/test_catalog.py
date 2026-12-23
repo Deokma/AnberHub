@@ -41,5 +41,16 @@ class Tests(unittest.TestCase):
         raw=(Path(__file__).resolve().parents[1]/"docs/download/ports/everlastingsummer.zip").read_bytes()
         self.assertEqual(len(raw),e["size"])
         self.assertEqual(hashlib.sha256(raw).hexdigest(),e["checksum"])
+        import zipfile
+        e=by_id["deokma:sonicdx"]
+        assets=Path(__file__).resolve().parents[1]/"docs/download/ports"
+        raw=(assets/e["package"]).read_bytes()
+        self.assertEqual(len(raw),e["size"])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),e["checksum"])
+        self.assertEqual(e["url"],"https://deokma.github.io/AnberHub/download/ports/"+e["package"])
+        with zipfile.ZipFile(assets/e["package"]) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.read("sonicdx/sonic-dx.aarch64"),(assets/"sonic-dx-r12-ui-cache.aarch64").read_bytes())
+        self.assertTrue((assets/"sonicdx-muos-r12-ui-cache-source.tar.gz").is_file())
 
 if __name__=="__main__": unittest.main()

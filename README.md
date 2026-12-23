@@ -2,13 +2,13 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.1.4 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**0.1.6 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
 
 ## What's implemented
 
 - Official PortMaster catalog, public OldBits metadata and Deokma Ports with source filters, ready-to-run filter and keyboard search.
 - Classic Explorer/Aero theme, floating light bands, antialiased DejaVu Sans, animated selection and detail transitions. Asynchronous public WebP/PNG/JPEG artwork loading with a finite on-device cache; OldBits portrait covers, five embedded own-port covers. PortMaster artwork URL map is refreshed when rebuilding the app; game catalog refreshes independently.
-- Deokma port ZIPs: Everlasting Summer from the public source revision bd3ff4b (Knulli-tested; muOS pending) and Sonic DX R11 preview can be downloaded directly into anberhub/downloads for manual installation. No game files included. Harry Potter, Graveyard Keeper and Tiny Bunny are listed as porting, no published build yet.
+- Deokma port ZIPs: Everlasting Summer from the public source revision bd3ff4b (Knulli-tested; muOS pending) and Sonic DX R12 UI-cache test preview can be downloaded directly into anberhub/downloads for manual installation. Existing known R10/R11 installations offer A: UPDATE R12 TEST; the updater verifies a pinned SHA-256, replaces only sonic-dx.aarch64, and preserves sonic-dx.aarch64.before-r12. Saves, disc images, settings and caches are untouched. Do not update during gameplay. R12 corrects two reproduced renderer cache issues; in-game subtitles still require hardware verification. [Corresponding R12 source](https://deokma.github.io/AnberHub/download/ports/sonicdx-muos-r12-ui-cache-source.tar.gz). No game files included. Harry Potter, Graveyard Keeper and Tiny Bunny are listed as porting, no published build yet.
 - Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34), without a Python runtime on the handheld.
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
 - Compatible official PortMaster package queue: choose A, confirm, stream into the detected existing muOS PortMaster autoinstall folder, validate size and upstream MD5, then atomically publish the ZIP. Existing files are never overwritten. PortMaster handles the actual install and runtime dependencies.
@@ -25,6 +25,8 @@ Controls: D-pad up/down and left/right source, LB/RB page, X source, Y ready fil
 
 Rollback from a terminal: run the installed anberhub/update.sh --rollback. This restores the previous version and disables auto-update until the app-owned auto-update.disabled marker is removed. Updates are validated against SHA256 over HTTPS; the manifest is not separately signed yet.
 
+To undo the Sonic R12 test, close the game and use a file manager or SFTP to copy sonic-dx.aarch64.before-r12 over sonic-dx.aarch64 inside the installed sonicdx folder. Keep the backup. If two installations are found, or the installed executable has an unknown digest, use the manual ZIP instead. Back up your save before trying any new game build.
+
 ## Build and tests
 
     python tools/sync_catalog.py --out docs
@@ -39,6 +41,10 @@ Linux / WSL:
     python3 tests/test_device.py
 
 Run `bash tools/setup-image-sdk.sh` first to obtain the pinned, hash-checked static WebP SDK. ARM64: tools/build-muos.sh uses a Jammy-compatible cross SDK and SDL2 headers/libs (set ANBERHUB_MUOS_SDK and ANBERHUB_GRAPHICS_ROOT); tools/package.py creates the preview archive and release manifest after a successful ARM64 build.
+
+## AnberHub Link (preview 0.3)
+
+[Windows companion](link/README.md) sends your installed game assets over local SFTP. On muOS, select a supported game and press Y (Link), then confirm the request and transfer on PC. Seven curated recipes: Fallout 1/2, Sonic Mania, Diablo (DevilutionX), Stardew Valley Mainline, Duke Nukem 3D Atomic and Riddled Corpses. Found installed games appear first after local library discovery. PortMaster installs the port separately; Link only transfers original assets. Steam/GOG discovery, hash readback, safe resume per completed file, non-overwriting transfer, and nonce-bound progress are implemented. Synthetic and loopback tests pass; physical handheld verification remains pending. See [architecture](link/ARCHITECTURE.md).
 
 ## Next milestones
 

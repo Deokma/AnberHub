@@ -16,13 +16,13 @@
     "id": "deokma:sonicdx",
     "source": "Deokma",
     "title": "Sonic Adventure DX",
-    "kind": "Native ARM64 preview",
+    "kind": "R12 UI-cache test preview",
     "status": "Porting",
     "compatible": "RG40XX H / muOS",
-    "size": 2411696,
-    "checksum": "a3c79412716c1f78d68640deeec8e86172fe9b330e7f9b04e09a092bb1f6573b",
-    "package": "sonicdx-muos-r11-author-preview.zip",
-    "url": "https://github.com/Deokma/SonicDXRecomp/releases/download/r11-preview/sonicdx-muos-r11-author-preview.zip",
+    "size": 2411578,
+    "checksum": "d5e19f7d8a5851a871d21bc0791faaab4e8eeb67197fa84a75bc2ffcaf15fad1",
+    "package": "sonicdx-muos-r12-ui-cache-preview.zip",
+    "url": "https://deokma.github.io/AnberHub/download/ports/sonicdx-muos-r12-ui-cache-preview.zip",
     "info": "https://github.com/Deokma/SonicDXRecomp"
   },
   {
