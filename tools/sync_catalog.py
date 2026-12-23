@@ -69,8 +69,8 @@ def write_catalog(entries,out):
     out.mkdir(parents=True,exist_ok=True)
     entries=sorted(entries,key=lambda x:(x["title"].casefold(),x["id"]))
     if len({x["id"] for x in entries})!=len(entries): raise ValueError("Duplicate IDs")
-    (out/"catalog.json").write_text(json.dumps({"schema":1,"entries":entries},ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
-    (out/"catalog.tsv").write_text("ANBERHUB\t1\n"+"\n".join("\t".join(text(x[f],4096) for f in FIELDS) for x in entries)+"\n",encoding="utf-8")
+    (out/"catalog.json").write_text(json.dumps({"schema":1,"entries":entries},ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8",newline="\n")
+    (out/"catalog.tsv").write_text("ANBERHUB\t1\n"+"\n".join("\t".join(text(x[f],4096) for f in FIELDS) for x in entries)+"\n",encoding="utf-8",newline="\n")
     print(f"Catalog: {len(entries)} entries; {sum(e['source']=='PortMaster' for e in entries)} PortMaster, {sum(e['source']=='OldBits' for e in entries)} OldBits")
 
 def main():

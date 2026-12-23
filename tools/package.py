@@ -10,7 +10,7 @@ def add_zip(z,path,content,executable=False):
 def main():
     binary=(ROOT/"build/arm64/anberhub").read_bytes()
     if binary[:4]!=b"\x7fELF" or int.from_bytes(binary[18:20],"little")!=183: raise ValueError("Expected AArch64 ELF")
-    files={"anberhub":binary,"manage.sh":(ROOT/"device/manage.sh").read_bytes(),"catalog.tsv":(ROOT/"docs/catalog.tsv").read_bytes()}
+    files={"anberhub":binary,"manage.sh":(ROOT/"device/manage.sh").read_bytes().replace(b"\r\n",b"\n"),"catalog.tsv":(ROOT/"docs/catalog.tsv").read_bytes().replace(b"\r\n",b"\n")}
     out=ROOT/"docs/download";out.mkdir(parents=True,exist_ok=True)
     release=out/f"anberhub-{VERSION}.tar.gz"
     with release.open("wb") as stream:
@@ -19,10 +19,10 @@ def main():
                 for name,content in sorted(files.items()):
                     i=tarfile.TarInfo(name);i.size=len(content);i.mode=0o755 if name!="catalog.tsv" else 0o644;i.mtime=0;tar.addfile(i,io.BytesIO(content))
     raw=release.read_bytes()
-    (out/"release.tsv").write_text(f"ANBERHUB-RELEASE\t1\n{VERSION}\t{hashlib.sha256(raw).hexdigest()}\t{len(raw)}\n",encoding="ascii")
+    (out/"release.tsv").write_text(f"ANBERHUB-RELEASE\t1\n{VERSION}\t{hashlib.sha256(raw).hexdigest()}\t{len(raw)}\n",encoding="ascii",newline="\n")
     with zipfile.ZipFile(out/"AnberHub-muOS-preview.zip","w") as z:
-        add_zip(z,"AnberHub.sh",(ROOT/"device/AnberHub.sh").read_bytes(),True)
-        add_zip(z,"anberhub/update.sh",(ROOT/"device/update.sh").read_bytes(),True)
+        add_zip(z,"AnberHub.sh",(ROOT/"device/AnberHub.sh").read_bytes().replace(b"\r\n",b"\n"),True)
+        add_zip(z,"anberhub/update.sh",(ROOT/"device/update.sh").read_bytes().replace(b"\r\n",b"\n"),True)
         add_zip(z,"anberhub/current",(VERSION+"\n").encode())
         base=f"anberhub/versions/{VERSION}/"
         for name,content in files.items():add_zip(z,base+name,content,name!="catalog.tsv")
