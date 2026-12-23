@@ -1,0 +1,46 @@
+# AnberHub
+
+Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
+
+**0.1.0 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+
+## What's implemented
+
+- Official PortMaster catalog and public OldBits metadata, with source filters, ready-to-run filter and keyboard search.
+- Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34), without a Python runtime on the handheld.
+- Catalog refresh on launch and via Start; previous catalog is retained when offline.
+- Compatible official PortMaster package queue: choose A, confirm, stream into the detected existing muOS PortMaster autoinstall folder, validate size and upstream MD5, then atomically publish the ZIP. Existing files are never overwritten. PortMaster handles the actual install and runtime dependencies.
+- HTTPS release manifest, SHA256 validation, staged app updates on launch, retained previous version, and rollback. Only known files of older AnberHub-owned releases are cleaned; saves, ROMs and other ports are untouched.
+- Independent [GitHub Pages](https://deokma.github.io/AnberHub/) catalog and ARM64 preview download. Metadata refreshes daily.
+
+## Install the preview (experimental)
+
+Download [AnberHub-muOS-preview.zip](https://deokma.github.io/AnberHub/download/AnberHub-muOS-preview.zip). Extract **both** AnberHub.sh and the sibling anberhub directory into the muOS Ports folder, then launch AnberHub. A supported PortMaster autoinstall directory and curl, sha256sum, tar are required for installation/updating; browsing works offline. The app does not install firmware or fetch commercial game content.
+
+Controls: D-pad up/down, LB/RB page, X source, Y ready filter, Start refresh, A queue, B back/cancel. Keyboard: arrows, PageUp/Down, Tab, F6, F5, Enter and Escape. Hardware controller mapping remains to be verified on device.
+
+Rollback from a terminal: run the installed anberhub/update.sh --rollback. This restores the previous version and disables auto-update until the app-owned auto-update.disabled marker is removed. Updates are validated against SHA256 over HTTPS; the manifest is not separately signed yet.
+
+## Build and tests
+
+    python tools/sync_catalog.py --out docs
+    python -m unittest discover -s tests -p test_catalog.py
+    python -m http.server 8000 --directory docs
+
+Linux / WSL:
+
+    cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release
+    cmake --build build/host
+    build/host/anberhub --catalog docs/catalog.tsv --windowed
+    python3 tests/test_device.py
+
+ARM64: tools/build-muos.sh uses a Jammy-compatible cross SDK and SDL2 headers/libs (set ANBERHUB_MUOS_SDK and ANBERHUB_GRAPHICS_ROOT); tools/package.py creates the preview archive and release manifest after a successful ARM64 build.
+
+## Next milestones
+
+- Real hardware controls, network, install/runtime integration and thermal/memory verification.
+- Replace the PortMaster autoinstall hand-off with a supported installer integration so users need not switch apps.
+- OldBits: catalog discovery only until a licensed install mechanism exists.
+- User-owned ROM import and authorized homebrew downloads; no commercial ROM scraping, unauthorized download endpoints or game data hosted.
+
+All game rights remain with their holders. PortMaster and OldBits are separate projects; entries link to their original source.
