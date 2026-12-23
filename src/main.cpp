@@ -55,7 +55,11 @@ static bool sonicR12(const Entry& e){
 }
 static fs::path sonicInstall(const fs::path& catalog){
     auto ports=catalog.parent_path().parent_path();
-    std::vector<fs::path> choices{ports/"sonicdx",ports/"../../ports/sonicdx",ports/"../../Ports/sonicdx","/mnt/mmc/ports/sonicdx","/mnt/sdcard/ports/sonicdx"};
+    std::vector<fs::path> choices;
+    for(const char* name:{"sonicdx","sonicdx-r10-test"}){
+        for(const auto& base:std::vector<fs::path>{ports,ports/"../../ports",ports/"../../Ports","/mnt/mmc/ports","/mnt/sdcard/ports"})
+            choices.push_back(base/name);
+    }
     fs::path result;
     for(const auto& p:choices){
         std::error_code ec;
@@ -147,7 +151,19 @@ int main(int argc,char**argv){
             if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(!confirm&&linkPromptId.empty()&&!query.empty()){query.pop_back();filter();}break;default:break;}}
             if(ev.type==SDL_CONTROLLERBUTTONDOWN){switch(ev.cbutton.button){case SDL_CONTROLLER_BUTTON_DPAD_UP:perform(0);break;case SDL_CONTROLLER_BUTTON_DPAD_DOWN:perform(1);break;case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:perform(2);break;case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:perform(3);break;case SDL_CONTROLLER_BUTTON_X:case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:perform(4);break;case SDL_CONTROLLER_BUTTON_DPAD_LEFT:perform(9);break;case SDL_CONTROLLER_BUTTON_A:perform(5);break;case SDL_CONTROLLER_BUTTON_B:perform(6);break;case SDL_CONTROLLER_BUTTON_START:perform(7);break;case SDL_CONTROLLER_BUTTON_Y:perform(8);break;case SDL_CONTROLLER_BUTTON_BACK:perform(10);break;default:break;}}
         }
-        if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==4?"Sonic DX R12 ready; old binary saved":mode==3?"Package saved to downloads":"Package queued for PortMaster";else if(mode==4&&WIFEXITED(status)&&WEXITSTATUS(status)==6)notice="Unknown Sonic build; manual install required";else notice="Operation failed - previous data kept";mode=0;}}
+        if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==4?"Sonic DX R12 ready; old binary saved":mode==3?"Package saved to downloads":"Package queued for PortMaster";else if(WIFEXITED(status)){
+            switch(WEXITSTATUS(status)){
+              case 2:notice="Invalid install path or package metadata";break;
+              case 3:notice="Existing file or backup differs; kept untouched";break;
+              case 4:notice="Not enough free space on the SD card";break;
+              case 5:notice="Downloaded file failed size or SHA256 check";break;
+              case 6:notice=mode==4?"Unknown Sonic build; manual install required":"Network name lookup failed";break;
+              case 7:notice="Cannot write to SD card; check permissions";break;
+              case 10:notice="HTTPS download failed; check Wi-Fi and clock";break;
+              case 130:notice="Operation cancelled; previous data kept";break;
+              default:notice="Operation failed (code "+std::to_string(WEXITSTATUS(status))+"); previous data kept";
+            }
+        }else notice="Operation cancelled or interrupted";mode=0;}}
         Uint32 now=SDL_GetTicks();
         if(linkReq&&(linkPoll||now-linkLastPoll>=1000)){
             if(auto st=handheld_link::status(linkDir,*linkReq))linkStat=std::move(st);
@@ -201,7 +217,7 @@ int main(int argc,char**argv){
         bool showLink=!visible.empty()&&canLink(entries[visible[selected]]);
         aero::divider(r,12,407,616);label(r,14,418,notice.empty()?(showLink?"Y LINK   SELECT READY   A PORT PACKAGE":"B BACK   X SOURCE   Y READY   START REFRESH"):notice,1,notice.empty()?light:accent,100);
         aero::windowPanel(r,12,433,616,40,true);label(r,24,436,"D-pad: Select / Source     LB/RB: Page     A: Select",1,ink,76);label(r,24,452,showLink?"Y/F6: Link   Select/F7: Ready   Start: Refresh   B: Back":"X: Source     Y: Ready     Start: Refresh     B: Back",1,quiet,76);
-        if(confirm){aero::modal(r,50,157,540,155);bool external=!visible.empty()&&entries[visible[selected]].source=="OldBits";bool sonic=!visible.empty()&&sonicUpdate(entries[visible[selected]]);label(r,68,176,sonic?"UPDATE SONIC DX TO R12 TEST?":external?"OPEN INSTALLED OLDBITS HUB?":!visible.empty()&&ownDownload(entries[visible[selected]])?"DOWNLOAD DEOKMA PORT ZIP?":"QUEUE OFFICIAL PORT PACKAGE?",2,light);label(r,68,212,"A CONFIRM   B CANCEL",2,accent);label(r,68,254,sonic?"BACKUP OLD BINARY; SAVES AND GAME FILES UNCHANGED.":external?"EXTERNAL APP; RETURN TO ANBERHUB ON EXIT.":!visible.empty()&&ownDownload(entries[visible[selected]])?"MANUAL INSTALL; GAME DATA NOT INCLUDED.":"PORTMASTER INSTALLS THE ZIP; GAME DATA NOT INCLUDED.",1,muted,85);}
+        if(confirm){aero::modal(r,50,157,540,155);bool external=!visible.empty()&&entries[visible[selected]].source=="OldBits";bool sonic=!visible.empty()&&sonicUpdate(entries[visible[selected]]);label(r,68,176,sonic?"UPDATE SONIC DX TO R12 TEST?":external?"OPEN INSTALLED OLDBITS HUB?":!visible.empty()&&ownDownload(entries[visible[selected]])?"DOWNLOAD DEOKMA PORT ZIP?":"QUEUE OFFICIAL PORT PACKAGE?",2,light);label(r,68,212,"A CONFIRM   B CANCEL",2,accent);label(r,68,254,sonic?("TARGET: "+sonicDir.filename().string()+"; SAVES UNCHANGED."):external?"EXTERNAL APP; RETURN TO ANBERHUB ON EXIT.":!visible.empty()&&ownDownload(entries[visible[selected]])?"MANUAL INSTALL; GAME DATA NOT INCLUDED.":"PORTMASTER INSTALLS THE ZIP; GAME DATA NOT INCLUDED.",1,muted,85);}
         if(!linkPromptId.empty()){
             aero::modal(r,50,154,540,168);label(r,68,170,linkActive()?"REPLACE ACTIVE LINK REQUEST?":"REQUEST YOUR GAME FILES?",2,light);
             auto it=std::find_if(entries.begin(),entries.end(),[&](const Entry&e){return e.id==linkPromptId;});

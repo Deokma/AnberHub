@@ -44,12 +44,13 @@ cp "$FIXTURES/$(basename "$url")" "$out"
         self.assertFalse((d/"everlastingsummer.zip").exists())
         self.run_script(script,"own",d,"everlastingsummer.zip",link,len(payload),hashlib.sha256(payload).hexdigest())
         self.assertEqual((d/"everlastingsummer.zip").read_bytes(),payload)
+        self.run_script(script,"own",d,"everlastingsummer.zip",link,len(payload),hashlib.sha256(payload).hexdigest())
         self.run_script(script,"own",d,"everlastingsummer.zip","https://example.com/everlastingsummer.zip",len(payload),hashlib.sha256(payload).hexdigest(),ok=False)
 
     def test_sonic_update(self):
         # The real R12 binary is verified by the system sha256sum. Only the
         # deliberately synthetic R11 fixture gets a mock legacy digest.
-        d=self.base/"sonicdx";d.mkdir()
+        d=self.base/"sonicdx-r10-test";d.mkdir()
         old=b"test-only R11 executable"
         bin=d/"sonic-dx.aarch64";bin.write_bytes(old)
         (d/"saves").mkdir();(d/"saves/game.gci").write_bytes(b"save")

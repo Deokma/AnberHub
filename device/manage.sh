@@ -10,7 +10,8 @@ refresh)
 sonic-update)
   dest="$1"
   # This command accepts no arbitrary URL or executable from catalogue metadata.
-  [ "$(basename -- "$dest")" = sonicdx ] && [ -d "$dest" ] && [ ! -L "$dest" ] || exit 2
+  case "$(basename -- "$dest")" in sonicdx|sonicdx-r10-test) ;; *) exit 2;; esac
+  [ -d "$dest" ] && [ ! -L "$dest" ] || exit 2
   bin="$dest/sonic-dx.aarch64"
   prev="$dest/sonic-dx.aarch64.before-r12"
   [ -f "$bin" ] && [ ! -L "$bin" ] || exit 2
@@ -27,27 +28,27 @@ sonic-update)
   fi
   available=$(df -Pk "$dest" | awk 'END {print $4}')
   [ "$available" -gt 32768 ] || exit 4
-  tmp=$(mktemp "$dest/.anberhub-sonic.XXXXXX")
+  tmp=$(mktemp "$dest/.anberhub-sonic.XXXXXX") || exit 7
   backup=""
   cleanup(){ rm -f -- "$tmp"; [ -z "$backup" ] || rm -f -- "$backup"; }
   trap cleanup EXIT
   trap 'exit 130' HUP INT TERM
-  curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --max-filesize 5514944 -o "$tmp" 'https://deokma.github.io/AnberHub/download/ports/sonic-dx-r12-ui-cache.aarch64'
+  curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --max-filesize 5514944 -o "$tmp" 'https://deokma.github.io/AnberHub/download/ports/sonic-dx-r12-ui-cache.aarch64' || exit 10
   [ "$(wc -c < "$tmp" | tr -d ' ')" = 5514944 ] || exit 5
   [ "$(sha256sum "$tmp" | cut -d' ' -f1)" = "$expected" ] || exit 5
-  chmod 755 "$tmp"
+  chmod 755 "$tmp" || exit 7
   [ "$(sha256sum "$bin" | cut -d' ' -f1)" = "$old" ] || exit 3
   if [ ! -e "$prev" ]; then
-    backup=$(mktemp "$dest/.anberhub-backup.XXXXXX")
-    cp -- "$bin" "$backup"
+    backup=$(mktemp "$dest/.anberhub-backup.XXXXXX") || exit 7
+    cp -- "$bin" "$backup" || exit 7
     [ "$(sha256sum "$backup" | cut -d' ' -f1)" = "$old" ] || exit 5
-    chmod 755 "$backup"
-    mv -n -- "$backup" "$prev"
+    chmod 755 "$backup" || exit 7
+    mv -n -- "$backup" "$prev" || exit 7
     [ ! -e "$backup" ] || exit 3
   fi
   [ "$(sha256sum "$prev" | cut -d' ' -f1)" = "$old" ] || exit 5
   # The existing executable is replaced atomically only after backup is verified.
-  mv -f -- "$tmp" "$bin"
+  mv -f -- "$tmp" "$bin" || exit 7
   ;;
 queue|own)
   dest="$1"; name="$2"; url="$3"; size="$4"; hash="$5"
@@ -66,20 +67,29 @@ queue|own)
       *) exit 2;;
     esac
     [ "$size" -gt 0 ] && [ "$size" -le 104857600 ] && [ "$(printf '%s' "$hash" | wc -c)" -eq 64 ] || exit 2
-    mkdir -p -- "$dest"
+    mkdir -p -- "$dest" || exit 7
   fi
-  [ ! -e "$dest/$name" ] || exit 3
+  if [ -e "$dest/$name" ]; then
+    # Repeated use must not look like a network failure. Keep unequal files untouched.
+    [ -f "$dest/$name" ] && [ ! -L "$dest/$name" ] || exit 3
+    if [ "$action" = own ]; then
+      [ "$(wc -c < "$dest/$name" | tr -d ' ')" = "$size" ] &&
+      [ "$(sha256sum "$dest/$name" | cut -d' ' -f1)" = "$hash" ] || exit 3
+      exit 0
+    fi
+    exit 3
+  fi
   available=$(df -Pk "$dest" | awk 'END {print $4}')
   [ "$available" -gt $(( size / 1024 + 16384 )) ] || exit 4
-  tmp=$(mktemp "$dest/.anberhub.XXXXXX")
+  tmp=$(mktemp "$dest/.anberhub.XXXXXX") || exit 7
   trap 'rm -f -- "$tmp"' EXIT
   trap 'exit 130' HUP INT TERM
-  curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 --max-filesize "$size" -o "$tmp" "$url"
+  curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 --max-filesize "$size" -o "$tmp" "$url" || exit 10
   [ "$(wc -c < "$tmp" | tr -d ' ')" = "$size" ] || exit 5
   if [ "$action" = queue ]; then actual=$(md5sum "$tmp" | cut -d' ' -f1); else actual=$(sha256sum "$tmp" | cut -d' ' -f1); fi
   [ "$actual" = "$hash" ] || exit 5
   [ ! -e "$dest/$name" ] || exit 3
-  mv -n -- "$tmp" "$dest/$name"
+  mv -n -- "$tmp" "$dest/$name" || exit 7
   [ ! -e "$tmp" ] || exit 3
   ;;
 *) exit 2;;
