@@ -2,6 +2,17 @@
 const q=document.querySelector('#query'),kind=document.querySelector('#kind'),cards=document.querySelector('#cards'),more=document.querySelector('#more');
 const tabs=[...document.querySelectorAll('#sources button')];
 const PAGE=24;
+const released=e=>e.source==='OldBits'&&e.status==='Available';
+const early=e=>e.source==='OldBits'&&e.status==='Early access';
+const future=e=>e.source==='OldBits'&&!released(e)&&!early(e);
+function inSection(e,section){
+ if(section==='OldBits')return released(e);
+ if(section==='OldBitsEarly')return early(e);
+ if(section==='OldBitsUpcoming')return future(e);
+ if(!section)return !future(e);
+ return e.source===section;
+}
+const sectionNames={'':'Game library',PortMaster:'PortMaster',OldBits:'OldBits: Released',OldBitsEarly:'OldBits: Early access',OldBitsUpcoming:'OldBits: Upcoming',Deokma:'Deokma Ports'};
 let entries=[],found=[],rendered=0,source='',timer;
 const el=(tag,cls,text)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(text)a.textContent=text;return a;};
 const makeLink=(text,url)=>{const a=el('a','',text);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;};
@@ -35,20 +46,20 @@ function append(){
  document.querySelector('#empty').hidden=found.length!==0;
 }
 function filter(){
- cards.dataset.source=source;
+ cards.dataset.source=source.startsWith('OldBits')?'OldBits':source;
  const needle=q.value.trim().toLowerCase();
- found=entries.filter(e=>(!source||source===e.source)&&(!needle||e.title.toLowerCase().includes(needle))&&(!kind.value||(kind.value==='ready'?e.kind==='Ready to run':e.compatible==='RG40XX H / muOS')));
+ found=entries.filter(e=>inSection(e,source)&&(!needle||e.title.toLowerCase().includes(needle))&&(!kind.value||(kind.value==='ready'?e.kind==='Ready to run':e.compatible==='RG40XX H / muOS')));
  rendered=0;document.querySelector("main").scrollTop=0;cards.replaceChildren();append();
 }
 for(const button of tabs)button.addEventListener('click',()=>{
- source=button.dataset.source;for(const b of tabs)b.setAttribute('aria-pressed',String(b===button));
- const name=source==='Deokma'?'Deokma Ports':source||'All games';
+ source=button.dataset.source;kind.value='';for(const b of tabs)b.setAttribute('aria-pressed',String(b===button));
+ const name=sectionNames[source];
  document.querySelector('#heading').textContent=name;document.querySelector('#location').textContent=name;filter();
 });
 q.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(filter,100);});kind.addEventListener('change',filter);more.addEventListener('click',append);
 fetch('./catalog.json').then(r=>{if(!r.ok)throw Error('catalog unavailable');return r.json();}).then(data=>{
  if(data.schema!==1||!Array.isArray(data.entries))throw Error('schema');
  entries=data.entries;
- for(const b of tabs)b.querySelector('small').textContent=b.dataset.source?entries.filter(e=>e.source===b.dataset.source).length:entries.length;
- document.querySelector('#counts').textContent=entries.length+' games in the library';filter();
+ for(const b of tabs)b.querySelector('small').textContent=entries.filter(e=>inSection(e,b.dataset.source)).length;
+ document.querySelector('#counts').textContent=entries.length+' catalog entries · '+entries.filter(future).length+' upcoming OldBits titles';filter();
 }).catch(()=>{document.querySelector('#counts').textContent='Catalog unavailable. Try again later.';document.querySelector('#results').textContent='Unavailable';});

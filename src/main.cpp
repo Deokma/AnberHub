@@ -21,6 +21,15 @@
 #include <memory>
 namespace fs=std::filesystem;
 struct Entry {std::string id,source,title,kind,status,compat,size,checksum,package,url,info;};
+static bool obReleased(const Entry&e){return e.source=="OldBits"&&e.status=="Available";}
+static bool obEarly(const Entry&e){return e.source=="OldBits"&&e.status=="Early access";}
+static bool obFuture(const Entry&e){return e.source=="OldBits"&&!obReleased(e)&&!obEarly(e);}
+static bool inSection(const Entry&e,int s){
+    switch(s){case 1:return e.source=="PortMaster";case 2:return obReleased(e);case 3:return obEarly(e);case 4:return obFuture(e);case 5:return e.source=="Deokma";default:return !obFuture(e);}
+}
+static const char* sectionNames[]={"Library","PortMaster","OB Released","OB Early","OB Upcoming","Deokma"};
+static const char* sectionArgs[]={"","PortMaster","OldBits","OldBitsEarly","OldBitsUpcoming","Deokma"};
+static int sourceIndex(const std::string&s){for(int i=1;i<6;i++)if(s==sectionArgs[i])return i;return 0;}
 static std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> v;size_t pos=0;for(;;){auto end=line.find('\t',pos);if(end==std::string::npos){v.push_back(line.substr(pos));return v;}v.push_back(line.substr(pos,end-pos));pos=end+1;}
 }
@@ -67,7 +76,7 @@ int main(int argc,char**argv){
     std::vector<Entry> entries;try{entries=readCatalog(catalog);}catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}
     if(!artFixture.empty()&&screenshot.empty()){std::cerr<<"--artwork-file requires --screenshot\n";return 2;}
     if(checkHub){auto path=localhub::find(catalog);std::cout<<(path.empty()?"Local Hub not found":path.string())<<"\n";return path.empty()?1:0;}
-    if(check){std::cout<<"Catalog entries: "<<entries.size()<<"\n";return 0;}
+    if(check){std::cout<<"Catalog entries: "<<entries.size()<<"\n";for(int i=0;i<6;i++)std::cout<<sectionNames[i]<<": "<<std::count_if(entries.begin(),entries.end(),[&](const Entry&e){return inSection(e,i);})<<"\n";return 0;}
     if(SDL_Init(SDL_INIT_VIDEO|(screenshot.empty()?SDL_INIT_GAMECONTROLLER:0))!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     SDL_Window* w=SDL_CreateWindow("AnberHub",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,640,480,windowed?0:SDL_WINDOW_FULLSCREEN_DESKTOP);
     if(!w){SDL_Quit();return 1;}SDL_Renderer* r=SDL_CreateRenderer(w,-1,screenshot.empty()?SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC:SDL_RENDERER_SOFTWARE);
@@ -76,22 +85,22 @@ int main(int argc,char**argv){
     artwork::Texture art;std::unique_ptr<artwork::Loader> loader;bool requested=false;
     if(screenshot.empty())loader=std::make_unique<artwork::Loader>(catalog.parent_path()/"artwork-cache");
     else if(!artFixture.empty()){auto im=artwork::decode(artFixture);if(!im.w){std::cerr<<"Invalid artwork fixture\n";return 3;}art.set(r,im,0);}
-    std::vector<size_t> visible;int source=initialSource=="Deokma"?3:initialSource=="OldBits"?2:initialSource=="PortMaster"?1:0,selected=0,top=0;aero::SelectionMotion motion;int lastTop=-1,lastSource=-1;bool ready=false,running=true,confirm=false;std::string query,notice,detailId;Uint32 detailStart=0;pid_t job=0;int mode=0;
-    auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(source==1&&e.source!="PortMaster")continue;if(source==2&&e.source!="OldBits")continue;if(source==3&&e.source!="Deokma")continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&asciiUpper(e.title).find(asciiUpper(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
+    std::vector<size_t> visible;int source=sourceIndex(initialSource),selected=0,top=0;aero::SelectionMotion motion;int lastTop=-1,lastSource=-1;bool ready=false,running=true,confirm=false;std::string query,notice,detailId;Uint32 detailStart=0;pid_t job=0;int mode=0;
+    auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(!inSection(e,source))continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&asciiUpper(e.title).find(asciiUpper(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
     fs::path hub=localhub::find(catalog);bool openHub=false;
     if(returned)notice=hubError?"OldBits Hub closed with an error":"Returned from OldBits Hub";
     filter();SDL_StartTextInput();if(screenshot.empty()&&!returned&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
     auto perform=[&](int action){
-        if(confirm){if(action==5&&!visible.empty()){auto&e=entries[visible[selected]];if(e.source=="OldBits"){hub=localhub::find(catalog);if(!hub.empty()){openHub=true;running=false;}else notice="OldBits Hub not found";confirm=false;return;}bool mine=ownDownload(e);auto dest=mine?(catalog.parent_path()/"downloads"):autoinstall;job=spawn({"/bin/sh",manager.string(),mine?"own":"queue",dest.string(),e.package,e.url,e.size,e.checksum});mode=mine?3:2;notice=job>0?"Downloading official package...":"Cannot start downloader";}confirm=false;return;}
+        if(confirm){if(action==5&&!visible.empty()){auto&e=entries[visible[selected]];if(obReleased(e)||obEarly(e)){hub=localhub::find(catalog);if(!hub.empty()){openHub=true;running=false;}else notice="OldBits Hub not found";confirm=false;return;}bool mine=ownDownload(e);auto dest=mine?(catalog.parent_path()/"downloads"):autoinstall;job=spawn({"/bin/sh",manager.string(),mine?"own":"queue",dest.string(),e.package,e.url,e.size,e.checksum});mode=mine?3:2;notice=job>0?"Downloading official package...":"Cannot start downloader";}confirm=false;return;}
         if(action==6){if(job>0){kill(-job,SIGTERM);notice="Cancelling current operation...";return;}running=false;return;}
         if(action==0&&selected>0)--selected;
         if(action==1&&selected+1<static_cast<int>(visible.size()))++selected;
         if(action==2){selected=std::max(0,selected-9);}
         if(action==3){selected=std::min(std::max(0,static_cast<int>(visible.size())-1),selected+9);}
-        if(action==4){source=(source+1)%4;filter();}if(action==9){source=(source+3)%4;filter();}
+        if(action==4){source=(source+1)%6;ready=false;filter();}if(action==9){source=(source+5)%6;ready=false;filter();}
         if(action==8){ready=!ready;filter();}
         if(action==7&&!job){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;notice=job>0?"Refreshing catalogue...":"Cannot start refresh";}
-        if(action==5&&!job&&!visible.empty()){const auto&e=entries[visible[selected]];if(e.source=="OldBits"){hub=localhub::find(catalog);if(hub.empty())notice="Local OldBits Hub not installed";else confirm=true;}else if((installable(e)&&!autoinstall.empty())||ownDownload(e))confirm=true;else notice="No compatible official package / autoinstall folder";}
+        if(action==5&&!job&&!visible.empty()){const auto&e=entries[visible[selected]];if(obFuture(e)){notice="Upcoming title - not released";return;}if(e.source=="OldBits"){hub=localhub::find(catalog);if(hub.empty())notice="Local OldBits Hub not installed";else confirm=true;}else if((installable(e)&&!autoinstall.empty())||ownDownload(e))confirm=true;else notice="No compatible official package / autoinstall folder";}
         if(selected<top)top=selected;if(selected>=top+9)top=selected-8;
     };
     while(running){
@@ -105,11 +114,9 @@ int main(int argc,char**argv){
         aero::background(r,screenshot.empty()?now:3200);
         aero::windowPanel(r,10,7,620,53,true);
         label(r,22,10,"AnberHub",3,ink);label(r,414,17,"RG40XX H / muOS",2,ink,18);
-        label(r,24,39,"Game Library  /  "+std::to_string(entries.size())+(query.empty()?"":"  -  Search: "+query),1,quiet,65);
-        const char* names[]={"All games","PortMaster","OldBits","Deokma"};
-        const int tabsX[]={12,115,228,330},tabsW[]={99,109,98,105};
-        for(int t=0;t<4;t++){aero::windowPanel(r,tabsX[t],68,tabsW[t],27,true);if(t==source)aero::explorerSelection(r,tabsX[t]+2,70,tabsW[t]-4,23,.85f);label(r,tabsX[t]+10,72,names[t],2,ink,14);}
-        label(r,448,70,std::to_string(visible.size())+" games",2,light,20);if(ready)label(r,448,86,"Ready only",1,accent,20);
+        label(r,24,39,std::string(sectionNames[source])+"  /  "+std::to_string(visible.size())+" games"+(ready?"  - Ready only":"")+(query.empty()?"":"  - Search: "+query),1,quiet,65);
+        const int tabsX[]={12,91,197,306,400,523},tabsW[]={75,102,105,90,119,105};
+        for(int t=0;t<6;t++){aero::windowPanel(r,tabsX[t],68,tabsW[t],27,true);if(t==source)aero::explorerSelection(r,tabsX[t]+2,70,tabsW[t]-4,23,.85f);label(r,tabsX[t]+7,74,sectionNames[t],1,ink,15);}
         aero::windowPanel(r,12,102,330,294);aero::windowPanel(r,354,102,274,294);
         if(top!=lastTop||source!=lastSource){motion.reset(108+(selected-top)*31,now);lastTop=top;lastSource=source;}else motion.target(108+(selected-top)*31,now);
         if(!visible.empty())aero::explorerSelection(r,18,motion.pixel(now),318,29,motion.activity(now));
@@ -140,6 +147,7 @@ int main(int argc,char**argv){
             }
             if(installable(e)&&!autoinstall.empty())label(r,370,356,"A: QUEUE PACKAGE",2,linkBlue,20);
             else if(ownDownload(e))label(r,370,356,"A: DOWNLOAD ZIP",2,linkBlue,20);
+            else if(obFuture(e))label(r,370,356,"NOT RELEASED YET",2,quiet,22);
             else if(e.source=="OldBits")label(r,370,356,hub.empty()?"HUB NOT INSTALLED":"A: OPEN LOCAL HUB",2,hub.empty()?quiet:linkBlue,22);
             else label(r,370,356,"INFORMATION ONLY",2,quiet,20);
         }else label(r,26,125,"NO MATCHING GAMES",2,quiet);
@@ -153,7 +161,7 @@ int main(int argc,char**argv){
     if(openHub){
         int rc=localhub::open(hub);
         std::vector<std::string> args{argv[0],"--catalog",catalog.string(),"--manager",manager.string(),
-            "--autoinstall",autoinstall.string(),"--source","OldBits",rc==0?"--returned-from-hub":"--hub-error"};
+            "--autoinstall",autoinstall.string(),"--source",source==3?"OldBitsEarly":"OldBits",rc==0?"--returned-from-hub":"--hub-error"};
         if(windowed)args.emplace_back("--windowed");
         std::vector<char*> av;for(auto& x:args)av.push_back(x.data());av.push_back(nullptr);
         execv("/proc/self/exe",av.data());return 4;
