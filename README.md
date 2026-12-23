@@ -2,7 +2,7 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.1.2 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**0.1.3 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
 
 ## What's implemented
 
@@ -18,6 +18,8 @@ Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / mu
 ## Install the preview (experimental)
 
 Download [AnberHub-muOS-preview.zip](https://deokma.github.io/AnberHub/download/AnberHub-muOS-preview.zip). Extract **both** AnberHub.sh and the sibling anberhub directory into the muOS Ports folder, then launch AnberHub. A supported PortMaster autoinstall directory and curl, sha256sum, tar are required for installation/updating; browsing works offline. The app does not install firmware or fetch commercial game content.
+
+OldBits: if its Hub is already installed on the SD card, select an OldBits entry, press A, and confirm the external app handoff. No files are installed by AnberHub for OldBits.
 
 Controls: D-pad up/down and left/right source, LB/RB page, X source, Y ready filter, Start refresh, A queue, B back/cancel. Keyboard: arrows, PageUp/Down, Tab, F6, F5, Enter and Escape. Hardware controller mapping remains to be verified on device.
 
@@ -42,7 +44,7 @@ Run `bash tools/setup-image-sdk.sh` first to obtain the pinned, hash-checked sta
 
 - Real hardware controls, network, install/runtime integration and thermal/memory verification.
 - Replace the PortMaster autoinstall hand-off with a supported installer integration so users need not switch apps.
-- OldBits: catalog discovery only until a licensed install mechanism exists.
+- OldBits: catalogue metadata and a user-confirmed handoff to an existing local OldBits Hub installation. No game-specific parameters or hidden download calls; after the external app exits, AnberHub restores the OldBits tab. Direct package installation requires a documented, authorized game-free source.
 - User-owned ROM import and authorized homebrew downloads; no commercial ROM scraping, unauthorized download endpoints or game data hosted.
 
 All game rights remain with their holders. PortMaster and OldBits are separate projects; entries link to their original source.

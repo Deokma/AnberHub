@@ -73,7 +73,7 @@ class OldBitsCatalog(HTMLParser):
             if self.href:
                 title=text("".join(self.title)); fields=[x.strip() for x in text("".join(self.after)).strip("()").split(",")]
                 if title and title!="???" and fields[0]:
-                    self.items[self.href]=dict(id="ob:"+self.href.rsplit("/",1)[-1],source="OldBits",title=title,kind=fields[0],status=fields[1] if len(fields)>1 else "Listed",compatible="Check device support",size=0,checksum="",package="",url="",info="https://oldbits.net"+self.href)
+                    self.items[self.href]=dict(id="ob:"+self.href.rsplit("/",1)[-1],source="OldBits",title=title,kind=fields[0],status=fields[1] if len(fields)>1 else "Available",compatible="Check device support",size=0,checksum="",package="",url="",info="https://oldbits.net"+self.href)
             self.in_item=False; self.in_link=False
 
 def oldbits(raw):

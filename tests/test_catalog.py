@@ -23,6 +23,11 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             write_catalog(r,Path(d));self.assertEqual(json.loads((Path(d)/"catalog.json").read_text())["entries"][0]["id"],"ob:example")
             self.assertTrue((Path(d)/"catalog.tsv").read_text().startswith("ANBERHUB\t1"))
+    def test_oldbits_available_is_metadata_only(self):
+        r=oldbits(b'<li><a href="/games/example">Example</a> (Xbox)</li>')
+        self.assertEqual(r[0]["status"],"Available")
+        self.assertEqual(r[0]["package"],"")
+        self.assertEqual(r[0]["url"],"")
     def test_deokma_catalog(self):
         from sync_catalog import deokma_ports
         import hashlib
