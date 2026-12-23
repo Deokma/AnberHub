@@ -45,17 +45,37 @@ inline void gradient(SDL_Renderer* r,int x,int y,int w,int h,Rgba a,Rgba b,int r
         row+=band;
     }
 }
-inline void background(SDL_Renderer* r) {
+inline void background(SDL_Renderer* r,Uint32 now=0) {
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
-    gradient(r,0,0,640,480,{10,29,60,255},{3,14,31,255},0,12);
+    gradient(r,0,0,640,480,{65,132,174,255},{13,50,91,255},0,12);
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
-    // Faint diagonal light-ribbons; static so selection is the only moving effect.
-    for(int i=0;i<5;i++){
-        SDL_SetRenderDrawColor(r,70,158,228,static_cast<Uint8>(7+i*2));
-        SDL_Point points[17];
-        for(int n=0;n<17;n++){int x=n*40;points[n]={x,315-i*6-(x*x)/1100};}
-        SDL_RenderDrawLines(r,points,17);
+    // Four low-cost, independent flowing light bands, time based (not frame based).
+    for(int band=0;band<4;band++){
+        float phase=float(now%24000)/24000.0f*6.283185f+band*1.35f;
+        for(int d=0;d<7;d++){
+            SDL_Point points[33];
+            for(int n=0;n<33;n++){int x=n*20;float wave=std::sin(x*.005f+phase)*38;
+                points[n]={x,95+band*92+int(wave)-x/5+d*2};}
+            SDL_SetRenderDrawColor(r,band%2?124:177,229,255,Uint8(15+(6-d)*2));
+            SDL_RenderDrawLines(r,points,33);
+        }
     }
+    SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
+}
+inline void windowPanel(SDL_Renderer*r,int x,int y,int w,int h,bool bar=false){
+    SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
+    gradient(r,x+2,y+3,w,h,{0,20,45,95},{0,16,40,130},5);
+    gradient(r,x,y,w,h,{224,248,255,236},{119,170,201,245},5);
+    gradient(r,x+2,y+2,w-4,h-4,bar?Rgba{245,252,255,243}:Rgba{249,253,255,248},
+             bar?Rgba{166,207,230,242}:Rgba{218,234,244,249},4,8);
+    fill(r,x+6,y+1,w-12,1,{251,255,255,245});
+    SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
+}
+inline void explorerSelection(SDL_Renderer*r,int x,int y,int w,int h,float activity){
+    SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
+    gradient(r,x,y,w,h,{122,191,225,230},{79,150,192,230},4,3);
+    gradient(r,x+1,y+1,w-2,h-2,{237,251,255,255},{155,217,243,255},3,3);
+    fill(r,x+3,y+1,w-6,1,{255,255,255,Uint8(160+90*std::clamp(activity,0.0f,1.0f))});
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
 }
 inline void glass(SDL_Renderer* r,int x,int y,int w,int h,bool raised=false,bool dark=false) {

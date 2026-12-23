@@ -3,7 +3,7 @@
 import gzip, hashlib, io, tarfile, zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.1.1"
+VERSION="0.1.2"
 def add_zip(z,path,content,executable=False):
     i=zipfile.ZipInfo(path,(2026,1,1,0,0,0));i.create_system=3;i.external_attr=(0o100755 if executable else 0o100644)<<16
     i.compress_type=zipfile.ZIP_DEFLATED;z.writestr(i,content)

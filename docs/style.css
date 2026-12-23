@@ -62,3 +62,8 @@ footer{display:flex;justify-content:space-between;gap:9px;flex-wrap:wrap;padding
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 @media(min-width:681px){.workspace{height:clamp(460px,calc(100dvh - 180px),800px);min-height:0}main{min-height:0;overflow-y:auto;scrollbar-gutter:stable}aside{overflow:auto}}
+/* Tall game boxes: OldBits covers never sit in landscape frames. */
+.cover[data-source="OldBits"]{aspect-ratio:2/3;width:min(100%,145px);margin-inline:auto}
+#cards[data-source="OldBits"]{grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr))}
+#cards[data-source="OldBits"] .cover{width:100%;max-width:160px}
+@media(max-width:680px){#cards[data-source="OldBits"]{grid-template-columns:repeat(2,minmax(0,1fr))}}

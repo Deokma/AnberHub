@@ -16,6 +16,8 @@
 #include "theme.hpp"
 #include "font_atlas.hpp"
 #include "cover_atlas.hpp"
+#include "artwork.hpp"
+#include <memory>
 namespace fs=std::filesystem;
 struct Entry {std::string id,source,title,kind,status,compat,size,checksum,package,url,info;};
 static std::vector<std::string> split(const std::string& line) {
@@ -43,7 +45,7 @@ static bool ownDownload(const Entry& e){
     return allowed&&std::stoull(e.size)>0&&std::stoull(e.size)<=104857600;
 }
 struct Color{Uint8 r,g,b;};
-static constexpr Color light{235,249,255}, muted{168,205,229}, accent{155,233,255};
+static constexpr Color light{235,249,255}, muted{168,205,229}, accent{155,233,255}, ink{25,59,84}, quiet{65,99,122}, linkBlue{16,92,139};
 static std::string displayText(const std::string& in){std::string s;for(unsigned char c:in){if(c>=32&&c<127)s.push_back(static_cast<char>(c));else if((c&0xc0)!=0x80)s+='?';}return s;}
 static std::string asciiUpper(const std::string& in){std::string s;for(unsigned char c:in){if(c<128)s.push_back(static_cast<char>(std::toupper(c)));else if((c&0xc0)!=0x80)s+='?';}return s;}
 static void label(SDL_Renderer* r,int x,int y,const std::string& str,int scale,Color color,int maxChars=80){
@@ -52,18 +54,26 @@ static void label(SDL_Renderer* r,int x,int y,const std::string& str,int scale,C
 }
 static std::vector<std::string> wrap(std::string s,size_t n){std::vector<std::string> v;s=displayText(s);while(s.size()>n){auto i=s.rfind(' ',n);if(i==std::string::npos||i==0)i=n;v.push_back(s.substr(0,i));s.erase(0,i+(s[i]==' '?1:0));}if(!s.empty())v.push_back(s);return v;}
 static pid_t spawn(const std::vector<std::string>& args){
-    auto pid=fork();if(pid==0){setpgid(0,0);std::vector<char*> a;for(auto& x:args)a.push_back(const_cast<char*>(x.c_str()));a.push_back(nullptr);execv(a[0],a.data());_exit(127);}if(pid>0)setpgid(pid,pid);return pid>0?pid:0;
+    std::vector<char*> a;for(auto& x:args)a.push_back(const_cast<char*>(x.c_str()));a.push_back(nullptr);
+    posix_spawnattr_t attr;if(posix_spawnattr_init(&attr)!=0)return 0;
+    posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETPGROUP);posix_spawnattr_setpgroup(&attr,0);
+    pid_t pid=0;int rc=posix_spawn(&pid,a[0],nullptr,&attr,a.data(),environ);posix_spawnattr_destroy(&attr);
+    return rc==0?pid:0;
 }
 int main(int argc,char**argv){
-    fs::path catalog="catalog.tsv",autoinstall,manager="./manage.sh";std::string screenshot,initialSource;bool windowed=false,check=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--catalog"&&i+1<argc)catalog=argv[++i];else if(a=="--autoinstall"&&i+1<argc)autoinstall=argv[++i];else if(a=="--manager"&&i+1<argc)manager=argv[++i];else if(a=="--screenshot"&&i+1<argc){screenshot=argv[++i];windowed=true;}else if(a=="--source"&&i+1<argc)initialSource=argv[++i];else if(a=="--windowed")windowed=true;else if(a=="--check-catalog")check=true;else{std::cerr<<"Unknown option\n";return 2;}}
+    fs::path catalog="catalog.tsv",autoinstall,manager="./manage.sh";std::string screenshot,initialSource,artFixture;bool windowed=false,check=false;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--catalog"&&i+1<argc)catalog=argv[++i];else if(a=="--autoinstall"&&i+1<argc)autoinstall=argv[++i];else if(a=="--manager"&&i+1<argc)manager=argv[++i];else if(a=="--screenshot"&&i+1<argc){screenshot=argv[++i];windowed=true;}else if(a=="--artwork-file"&&i+1<argc)artFixture=argv[++i];else if(a=="--source"&&i+1<argc)initialSource=argv[++i];else if(a=="--windowed")windowed=true;else if(a=="--check-catalog")check=true;else{std::cerr<<"Unknown option\n";return 2;}}
     std::vector<Entry> entries;try{entries=readCatalog(catalog);}catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}
+    if(!artFixture.empty()&&screenshot.empty()){std::cerr<<"--artwork-file requires --screenshot\n";return 2;}
     if(check){std::cout<<"Catalog entries: "<<entries.size()<<"\n";return 0;}
     if(SDL_Init(SDL_INIT_VIDEO|(screenshot.empty()?SDL_INIT_GAMECONTROLLER:0))!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     SDL_Window* w=SDL_CreateWindow("AnberHub",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,640,480,windowed?0:SDL_WINDOW_FULLSCREEN_DESKTOP);
     if(!w){SDL_Quit();return 1;}SDL_Renderer* r=SDL_CreateRenderer(w,-1,screenshot.empty()?SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC:SDL_RENDERER_SOFTWARE);
     if(!r)r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);if(!r){SDL_DestroyWindow(w);SDL_Quit();return 1;}SDL_RenderSetLogicalSize(r,640,480);
     SDL_GameController* pad=nullptr;for(int i=0;screenshot.empty()&&i<SDL_NumJoysticks()&&!pad;i++)if(SDL_IsGameController(i))pad=SDL_GameControllerOpen(i);
+    artwork::Texture art;std::unique_ptr<artwork::Loader> loader;bool requested=false;
+    if(screenshot.empty())loader=std::make_unique<artwork::Loader>(catalog.parent_path()/"artwork-cache");
+    else if(!artFixture.empty()){auto im=artwork::decode(artFixture);if(!im.w){std::cerr<<"Invalid artwork fixture\n";return 3;}art.set(r,im,0);}
     std::vector<size_t> visible;int source=initialSource=="Deokma"?3:initialSource=="OldBits"?2:initialSource=="PortMaster"?1:0,selected=0,top=0;aero::SelectionMotion motion;int lastTop=-1,lastSource=-1;bool ready=false,running=true,confirm=false;std::string query,notice,detailId;Uint32 detailStart=0;pid_t job=0;int mode=0;
     auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(source==1&&e.source!="PortMaster")continue;if(source==2&&e.source!="OldBits")continue;if(source==3&&e.source!="Deokma")continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&asciiUpper(e.title).find(asciiUpper(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
     filter();SDL_StartTextInput();if(screenshot.empty()&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
@@ -87,19 +97,52 @@ int main(int argc,char**argv){
             if(ev.type==SDL_CONTROLLERBUTTONDOWN){switch(ev.cbutton.button){case SDL_CONTROLLER_BUTTON_DPAD_UP:perform(0);break;case SDL_CONTROLLER_BUTTON_DPAD_DOWN:perform(1);break;case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:perform(2);break;case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:perform(3);break;case SDL_CONTROLLER_BUTTON_X:case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:perform(4);break;case SDL_CONTROLLER_BUTTON_DPAD_LEFT:perform(9);break;case SDL_CONTROLLER_BUTTON_A:perform(5);break;case SDL_CONTROLLER_BUTTON_B:perform(6);break;case SDL_CONTROLLER_BUTTON_START:perform(7);break;case SDL_CONTROLLER_BUTTON_Y:perform(8);break;default:break;}}
         }
         if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==3?"Package saved to downloads":"Package queued for PortMaster";else notice="Operation failed - previous data kept";mode=0;}}
-        aero::background(r);aero::header(r);label(r,22,10,"AnberHub",3,light);label(r,414,17,"RG40XX H / muOS",2,light,18);label(r,24,39,"Ports & games  /  "+std::to_string(entries.size())+(query.empty()?"":"  -  Search: "+query),1,muted,65);
-        const char* names[]={"All games","PortMaster","OldBits","Deokma"};const int tabsX[]={12,115,228,330},tabsW[]={99,109,98,105};for(int t=0;t<4;t++){aero::glass(r,tabsX[t],68,tabsW[t],27,false,true);if(t==source)aero::selection(r,tabsX[t]+2,70,tabsW[t]-4,23,.85f);label(r,tabsX[t]+10,72,names[t],2,t==source?light:muted,14);}label(r,448,70,std::to_string(visible.size())+" games",2,light,20);if(ready)label(r,448,86,"Ready only",1,accent,20);
-        aero::glass(r,12,102,330,294,false,true);aero::glass(r,354,102,274,294,false,true);Uint32 now=SDL_GetTicks();if(top!=lastTop||source!=lastSource){motion.reset(108+(selected-top)*31,now);lastTop=top;lastSource=source;}else motion.target(108+(selected-top)*31,now);if(!visible.empty())aero::selection(r,18,motion.pixel(now),318,29,motion.activity(now));
-        for(int i=0;i<9&&top+i<static_cast<int>(visible.size());i++){int row=top+i;const auto&e=entries[visible[row]];int y=110+i*31;label(r,26,y-1,e.title,2,row==selected?light:muted,32);label(r,27,y+16,e.source+"  /  "+e.status,1,row==selected?accent:muted,36);}
-        if(!visible.empty()){auto&e=entries[visible[selected]];if(detailId!=e.id){detailId=e.id;detailStart=now;}float t=std::min(1.0f,float(now-detailStart)/180.0f);int dx=screenshot.empty()?int(8*(1-t)*(1-t)):0;int x=370+dx;
-            if(e.source=="Deokma"){aero::glass(r,366,111,250,120,false,true);coverart::draw(r,e.id,375+dx/2,117);int y=234;auto lines=wrap(e.title,28);for(size_t i=0;i<std::min<size_t>(lines.size(),3);i++){label(r,x,y,lines[i],2,light,28);y+=16;}y=std::max(y+5,285);for(const auto&s:{e.status+"  /  "+e.kind,e.compat}){for(auto&t2:wrap(s,39)){label(r,x,y,t2,1,muted,39);y+=14;}}}
-            else {label(r,x,117,e.source,2,accent,20);aero::glass(r,366,141,250,64,false,false);label(r,x+8,151,e.source=="PortMaster"?"PortMaster":"OldBits",3,light,20);int y=215;auto lines=wrap(e.title,28);for(size_t i=0;i<std::min<size_t>(lines.size(),3);i++){label(r,x,y,lines[i],2,light,28);y+=17;}y=std::max(y+9,272);for(const auto&s:{e.kind,e.status,e.compat}){for(auto&t2:wrap(s,36)){label(r,x,y,t2,1,muted,36);y+=14;}}}if(installable(e)&&!autoinstall.empty()){label(r,370,356,"A: QUEUE PACKAGE",2,accent,20);}else if(ownDownload(e))label(r,370,356,"A: DOWNLOAD ZIP",2,accent,20);else label(r,370,356,"INFORMATION ONLY",2,muted,20);}
-        else label(r,26,125,"NO MATCHING GAMES",2,muted);
-        aero::divider(r,12,407,616);label(r,14,418,notice.empty()?"B BACK   X SOURCE   Y READY   START REFRESH":notice,1,notice.empty()?muted:accent,100);
-        aero::glass(r,12,433,616,40,false,true);label(r,24,436,"D-pad: Select / Source     LB/RB: Page     A: Download",1,light,76);label(r,24,452,"X: Source     Y: Ready     Start: Refresh     B: Back",1,muted,76);
+        Uint32 now=SDL_GetTicks();
+        aero::background(r,screenshot.empty()?now:3200);
+        aero::windowPanel(r,10,7,620,53,true);
+        label(r,22,10,"AnberHub",3,ink);label(r,414,17,"RG40XX H / muOS",2,ink,18);
+        label(r,24,39,"Game Library  /  "+std::to_string(entries.size())+(query.empty()?"":"  -  Search: "+query),1,quiet,65);
+        const char* names[]={"All games","PortMaster","OldBits","Deokma"};
+        const int tabsX[]={12,115,228,330},tabsW[]={99,109,98,105};
+        for(int t=0;t<4;t++){aero::windowPanel(r,tabsX[t],68,tabsW[t],27,true);if(t==source)aero::explorerSelection(r,tabsX[t]+2,70,tabsW[t]-4,23,.85f);label(r,tabsX[t]+10,72,names[t],2,ink,14);}
+        label(r,448,70,std::to_string(visible.size())+" games",2,light,20);if(ready)label(r,448,86,"Ready only",1,accent,20);
+        aero::windowPanel(r,12,102,330,294);aero::windowPanel(r,354,102,274,294);
+        if(top!=lastTop||source!=lastSource){motion.reset(108+(selected-top)*31,now);lastTop=top;lastSource=source;}else motion.target(108+(selected-top)*31,now);
+        if(!visible.empty())aero::explorerSelection(r,18,motion.pixel(now),318,29,motion.activity(now));
+        for(int i=0;i<9&&top+i<static_cast<int>(visible.size());i++){int row=top+i;const auto&e=entries[visible[row]];int y=110+i*31;label(r,26,y-1,e.title,2,ink,32);label(r,27,y+16,e.source+"  /  "+e.status,1,row==selected?linkBlue:quiet,36);}
+        if(!visible.empty()){
+            const auto&e=entries[visible[selected]];
+            if(detailId!=e.id){detailId=e.id;detailStart=now;requested=false;if(screenshot.empty())art.clear();}
+            if(loader&&e.source!="Deokma"&&!requested&&now-detailStart>=160){loader->request(e.id);requested=true;}
+            if(loader){if(auto im=loader->take(e.id))art.set(r,*im,now);}
+            float t=std::min(1.0f,float(now-detailStart)/180.0f);int dx=screenshot.empty()?int(8*(1-t)*(1-t)):0;
+            int x=370+dx;
+            if(e.source=="OldBits"){
+                // Portrait box: game art keeps its native proportions, no horizontal letterboxing.
+                aero::windowPanel(r,366,111,118,166,true);
+                if(art.ready())art.draw(r,369,114,112,160,now,!screenshot.empty());
+                else {label(r,385,176,"OldBits",2,quiet,12);label(r,374,198,requested?"Loading / offline":"Cover preview",1,quiet,19);}
+                int y=120;label(r,494,115,"OldBits",2,linkBlue,13);
+                y=140;for(const auto &line:wrap(e.title,14)){if(y>235)break;label(r,494,y,line,2,ink,14);y+=16;}
+                y=235;for(const auto &line:wrap(e.status,19)){if(y>264)break;label(r,494,y,line,1,quiet,19);y+=14;}
+                y=287;for(const auto &line:wrap(e.kind+"  /  "+e.compat,39)){if(y>334)break;label(r,x,y,line,1,quiet,39);y+=14;}
+            }else{
+                aero::windowPanel(r,366,111,250,120,true);
+                if(e.source=="Deokma")coverart::draw(r,e.id,375+dx/2,117);
+                else if(art.ready())art.draw(r,370,115,242,112,now,!screenshot.empty());
+                else {label(r,420,153,"PortMaster",2,quiet,18);label(r,390,180,requested?"Artwork loading / offline":"Artwork preview",1,quiet,36);}
+                int y=234;auto lines=wrap(e.title,28);for(size_t i=0;i<std::min<size_t>(lines.size(),3);i++){label(r,x,y,lines[i],2,ink,28);y+=16;}
+                y=std::max(y+5,285);for(const auto&line:{e.status+"  /  "+e.kind,e.compat}){for(auto&t2:wrap(line,39)){if(y>343)break;label(r,x,y,t2,1,quiet,39);y+=14;}}
+            }
+            if(installable(e)&&!autoinstall.empty())label(r,370,356,"A: QUEUE PACKAGE",2,linkBlue,20);
+            else if(ownDownload(e))label(r,370,356,"A: DOWNLOAD ZIP",2,linkBlue,20);
+            else label(r,370,356,"INFORMATION ONLY",2,quiet,20);
+        }else label(r,26,125,"NO MATCHING GAMES",2,quiet);
+        aero::divider(r,12,407,616);label(r,14,418,notice.empty()?"B BACK   X SOURCE   Y READY   START REFRESH":notice,1,notice.empty()?light:accent,100);
+        aero::windowPanel(r,12,433,616,40,true);label(r,24,436,"D-pad: Select / Source     LB/RB: Page     A: Download",1,ink,76);label(r,24,452,"X: Source     Y: Ready     Start: Refresh     B: Back",1,quiet,76);
         if(confirm){aero::modal(r,50,157,540,155);label(r,68,176,!visible.empty()&&ownDownload(entries[visible[selected]])?"DOWNLOAD DEOKMA PORT ZIP?":"QUEUE OFFICIAL PORT PACKAGE?",2,light);label(r,68,212,"A CONFIRM   B CANCEL",2,accent);label(r,68,254,!visible.empty()&&ownDownload(entries[visible[selected]])?"MANUAL INSTALL; GAME DATA NOT INCLUDED.":"PORTMASTER INSTALLS THE ZIP; GAME DATA NOT INCLUDED.",1,muted,85);}
         if(!screenshot.empty()){SDL_Surface*s=SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888);if(s){SDL_RenderReadPixels(r,nullptr,SDL_PIXELFORMAT_ARGB8888,s->pixels,s->pitch);SDL_SaveBMP(s,screenshot.c_str());SDL_FreeSurface(s);}break;}
         SDL_RenderPresent(r);SDL_Delay(16);
     }
-    if(job>0){kill(-job,SIGTERM);waitpid(job,nullptr,0);}coverart::release();hubfont::release();SDL_StopTextInput();if(pad)SDL_GameControllerClose(pad);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return 0;
+    if(job>0){kill(-job,SIGTERM);waitpid(job,nullptr,0);}loader.reset();art.clear();coverart::release();hubfont::release();SDL_StopTextInput();if(pad)SDL_GameControllerClose(pad);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return 0;
 }

@@ -35,6 +35,7 @@ function append(){
  document.querySelector('#empty').hidden=found.length!==0;
 }
 function filter(){
+ cards.dataset.source=source;
  const needle=q.value.trim().toLowerCase();
  found=entries.filter(e=>(!source||source===e.source)&&(!needle||e.title.toLowerCase().includes(needle))&&(!kind.value||(kind.value==='ready'?e.kind==='Ready to run':e.compatible==='RG40XX H / muOS')));
  rendered=0;document.querySelector("main").scrollTop=0;cards.replaceChildren();append();

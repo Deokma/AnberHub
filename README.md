@@ -2,12 +2,12 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.1.1 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**0.1.2 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
 
 ## What's implemented
 
 - Official PortMaster catalog, public OldBits metadata and Deokma Ports with source filters, ready-to-run filter and keyboard search.
-- Classic 2008 glass/Aero theme, antialiased DejaVu Sans font, animated selection and game detail transitions; five own-port covers.
+- Classic Explorer/Aero theme, floating light bands, antialiased DejaVu Sans, animated selection and detail transitions. Asynchronous public WebP/PNG/JPEG artwork loading with a finite on-device cache; OldBits portrait covers, five embedded own-port covers. PortMaster artwork URL map is refreshed when rebuilding the app; game catalog refreshes independently.
 - Deokma port ZIPs: Everlasting Summer from the public source revision bd3ff4b (Knulli-tested; muOS pending) and Sonic DX R11 preview can be downloaded directly into anberhub/downloads for manual installation. No game files included. Harry Potter, Graveyard Keeper and Tiny Bunny are listed as porting, no published build yet.
 - Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34), without a Python runtime on the handheld.
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
@@ -36,7 +36,7 @@ Linux / WSL:
     build/host/anberhub --catalog docs/catalog.tsv --windowed
     python3 tests/test_device.py
 
-ARM64: tools/build-muos.sh uses a Jammy-compatible cross SDK and SDL2 headers/libs (set ANBERHUB_MUOS_SDK and ANBERHUB_GRAPHICS_ROOT); tools/package.py creates the preview archive and release manifest after a successful ARM64 build.
+Run `bash tools/setup-image-sdk.sh` first to obtain the pinned, hash-checked static WebP SDK. ARM64: tools/build-muos.sh uses a Jammy-compatible cross SDK and SDL2 headers/libs (set ANBERHUB_MUOS_SDK and ANBERHUB_GRAPHICS_ROOT); tools/package.py creates the preview archive and release manifest after a successful ARM64 build.
 
 ## Next milestones
 
