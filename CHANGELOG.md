@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11 — BusyBox compatibility hotfix
+
+- Verify the compressed release size and SHA-256, decompress with gzip into a bounded temporary tar file, then list/extract through plain tar. Supports muOS BusyBox builds without tar -z.
+- Preserve explicitly confirmed updates, exact member checks, cleanup, and rollback. Recognize and back up the two known previous updater variants.
+- The 0.2.10 AArch64 application binary is unchanged; the Settings version comes from the verified release pointer.
+- Confirmed the original failure and successful corrected extraction on the actual RG40XX H.
+
 ## 0.2.10 — ARM64 preview
 
 - Settings displays the installed version from the current release pointer.

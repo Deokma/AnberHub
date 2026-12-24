@@ -68,6 +68,8 @@ update-check|update-check-manual|update-apply)
       a6df1b5e7a6a0d4de31ba3226d9a0def7b1e052052ae7908549ac481f751155a) backup="$root/update.sh.before-prompt";;
       968edda6907ff6fe45acfbde172ba40e7d32de98d33ec759a6e928c2573f76cf) backup="$root/update.sh.before-network";;
       5f0f09b89057d017f6093de7a92904d5e07c4f8ae850d1136cb6401a8e3cfae3) backup="$root/update.sh.before-network-hotfix";;
+      f7eada3a5858951d85b860965a7343ef3d23fa38c9f635dd023e373d8c2f2028) backup="$root/update.sh.before-tar-release";;
+      2f948ba2382473eccb59ec55985e7d6b650c3742c2e6cd7b22939336a5bfe69d) backup="$root/update.sh.before-tar-hotfix";;
       *) exit 3;;
     esac
     tmp=$(mktemp "$root/.updater-v2.XXXXXX")

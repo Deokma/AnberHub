@@ -10,10 +10,11 @@ shift
 valid_version(){ printf '%s\n' "$1" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'; }
 [ -f "$ROOT/current" ] && [ ! -L "$ROOT/current" ] && [ -d "$ROOT/versions" ] && [ ! -L "$ROOT/versions" ] || exit 2
 current=$(cat "$ROOT/current"); valid_version "$current" || exit 2
-manifest="" archive="" stage="" lock="" pointer=""
+manifest="" archive="" plain_tar="" stage="" lock="" pointer=""
 cleanup(){
   [ -z "$manifest" ] || rm -f -- "$manifest"
   [ -z "$archive" ] || rm -f -- "$archive"
+  [ -z "$plain_tar" ] || rm -f -- "$plain_tar"
   [ -z "$pointer" ] || rm -f -- "$pointer"
   if [ -n "$stage" ] && [ -d "$stage" ] && [ ! -L "$stage" ]; then
     rm -f -- "$stage/anberhub" "$stage/manage.sh" "$stage/catalog.tsv" "$stage/.anberhub-owned"
@@ -45,7 +46,7 @@ if [ "$action" = --rollback ]; then
   [ ! -L "$ROOT/auto-update.disabled" ] || exit 3
   # Restore an exact prior confirmation updater when its old manager requires
   # it. Never restore the pre-confirmation updater: its no-arg invocation
-  # would silently install. Only the two known prompt versions are accepted.
+  # would silently install. Only the known prompt versions are accepted.
   previous_manager="$ROOT/versions/$prev/manage.sh"
   if [ -f "$previous_manager" ] && [ ! -L "$previous_manager" ]; then
     needs=$(sed -n 's/^  wanted=\([0-9a-f]*\)$/\1/p' "$previous_manager" | head -n 1)
@@ -53,6 +54,8 @@ if [ "$action" = --rollback ]; then
     case "$needs" in
       968edda6907ff6fe45acfbde172ba40e7d32de98d33ec759a6e928c2573f76cf) restore="$ROOT/update.sh.before-network";;
       5f0f09b89057d017f6093de7a92904d5e07c4f8ae850d1136cb6401a8e3cfae3) restore="$ROOT/update.sh.before-network-hotfix";;
+      f7eada3a5858951d85b860965a7343ef3d23fa38c9f635dd023e373d8c2f2028) restore="$ROOT/update.sh.before-tar-release";;
+      2f948ba2382473eccb59ec55985e7d6b650c3742c2e6cd7b22939336a5bfe69d) restore="$ROOT/update.sh.before-tar-hotfix";;
     esac
     if [ -n "$restore" ] && [ "$(sha256sum "$ROOT/update.sh" | cut -d' ' -f1)" != "$needs" ]; then
       [ -f "$restore" ] && [ ! -L "$restore" ] && [ "$(sha256sum "$restore" | cut -d' ' -f1)" = "$needs" ] || exit 3
@@ -79,7 +82,7 @@ fetch_https(){
   if curl -4 "$@"; then return 0; else rc=$?; fi
   case "$rc" in 6|7|28) curl "$@";; *) return "$rc";; esac
 }
-for tool in curl sha256sum tar grep awk cmp; do command -v "$tool" >/dev/null || exit 2; done
+for tool in curl sha256sum gzip tar grep awk cmp; do command -v "$tool" >/dev/null || exit 2; done
 manifest=$(mktemp "$ROOT/.manifest.XXXXXX")
 fetch_https --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 8 --max-filesize 4096 -o "$manifest" "$BASE/release.tsv"
 [ "$(wc -c < "$manifest" | tr -d ' ')" -le 4096 ] || exit 2
@@ -113,9 +116,14 @@ archive=$(mktemp "$ROOT/.release.XXXXXX")
 fetch_https --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 90 --max-filesize "$size" -o "$archive" "$BASE/anberhub-$version.tar.gz"
 [ "$(wc -c < "$archive" | tr -d ' ')" = "$size" ] || exit 5
 [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$hash" ] || exit 5
-[ "$(tar -tzf "$archive" | LC_ALL=C sort)" = "$(printf 'anberhub\ncatalog.tsv\nmanage.sh')" ] || exit 5
+# Some handheld BusyBox builds omit compressed-tar support (-z).
+# The compressed bytes were already verified. Bound decompression on disk.
+plain_tar=$(mktemp "$ROOT/.archive-tar.XXXXXX")
+(ulimit -f 65536; gzip -dc "$archive" > "$plain_tar") || exit 5
+[ "$(wc -c < "$plain_tar" | tr -d ' ')" -le 67108864 ] || exit 5
+[ "$(tar -tf "$plain_tar" | LC_ALL=C sort)" = "$(printf 'anberhub\ncatalog.tsv\nmanage.sh')" ] || exit 5
 stage=$(mktemp -d "$ROOT/versions/.stage.XXXXXX")
-for file in anberhub manage.sh catalog.tsv; do tar -xOzf "$archive" "$file" > "$stage/$file"; [ -s "$stage/$file" ] || exit 5; done
+for file in anberhub manage.sh catalog.tsv; do tar -xOf "$plain_tar" "$file" > "$stage/$file"; [ -s "$stage/$file" ] || exit 5; done
 [ "$(sed -n '1p' "$stage/catalog.tsv")" = "$(printf 'ANBERHUB\t1')" ] || exit 5
 chmod 755 "$stage/anberhub" "$stage/manage.sh"
 printf '%s\n' "$version" > "$stage/.anberhub-owned"

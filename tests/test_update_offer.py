@@ -75,6 +75,45 @@ cp "$MANIFEST" "$out"
             (app/'previous').write_text('0.2.8\n');(app/'current').write_text('0.2.10\n')
             subprocess.run(['sh',updater,'--rollback'],env=env,check=True,capture_output=True)
             self.assertEqual(updater.read_bytes(),hotfix)
+    def test_busybox_tar_without_compression_option(self):
+        from tools.package import write_update_archive
+        with tempfile.TemporaryDirectory() as name:
+            d=pathlib.Path(name);app=d/'anberhub';app.mkdir();old_dir=app/'versions/0.2.8';old_dir.mkdir(parents=True)
+            (app/'current').write_text('0.2.8\n');(old_dir/'.anberhub-owned').write_text('0.2.8\n')
+            updater=app/'update.sh';old=(ROOT/'tests/fixtures/update-v2-ipv4-tar.sh').read_bytes();updater.write_bytes(old)
+            old_manager=old_dir/'manage.sh';old_manager.write_text('  wanted='+hashlib.sha256(old).hexdigest()+'\n')
+            manager=d/'manage.sh';manager.write_bytes(build_manager())
+            bindir=d/'bin';bindir.mkdir();curl=bindir/'curl'
+            curl.write_text(r'''#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do case "$1" in -o) out="$2";shift;; https://*) url="$1";; esac;shift;done
+cp "$FIXTURES/$(basename "$url")" "$out"
+''');curl.chmod(0o755)
+            tar=bindir/'tar'
+            tar.write_text(r'''#!/bin/sh
+for arg in "$@"; do case "$arg" in -[tx]*z*) exit 42;; esac; done
+exec /bin/tar "$@"
+''');tar.chmod(0o755)
+            archive=d/'anberhub-0.2.11.tar.gz'
+            write_update_archive(archive,{'anberhub':b'fixture binary','catalog.tsv':b'ANBERHUB\t1\n','manage.sh':b'#!/bin/sh\n'})
+            raw=archive.read_bytes();sha=hashlib.sha256(raw).hexdigest();size=str(len(raw))
+            (d/'release.tsv').write_text(f'ANBERHUB-RELEASE\t1\n0.2.11\t{sha}\t{size}\n')
+            env={**os.environ,'PATH':str(bindir)+':'+os.environ['PATH'],'FIXTURES':str(d)}
+            # Previous actual on-device hotfix may apply the new archive.
+            subprocess.run(['sh',updater,'--apply','0.2.11',sha,size],env=env,check=True)
+            self.assertEqual((app/'current').read_text(),'0.2.11\n')
+            self.assertEqual((app/'versions/0.2.11/anberhub').read_bytes(),b'fixture binary')
+            subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True)
+            self.assertEqual(updater.read_bytes(),(ROOT/'device/update.sh').read_bytes())
+            self.assertEqual((app/'update.sh.before-tar-hotfix').read_bytes(),old)
+            subprocess.run(['sh',updater,'--rollback'],env=env,check=True)
+            self.assertEqual((app/'current').read_text(),'0.2.8\n')
+            self.assertEqual(updater.read_bytes(),old)
+            # New packaged updater also works with a tar that cannot open gzip.
+            subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True)
+            subprocess.run(['sh',manager,'update-apply',app,'0.2.11',sha,size],env=env,check=True)
+            self.assertEqual((app/'current').read_text(),'0.2.11\n')
+            self.assertFalse(any(app.glob('.archive-tar.*')))
     @unittest.skipUnless(shutil.which('c++'),'compiler unavailable')
     def test_cpp_strict_offer_parser(self):
         with tempfile.TemporaryDirectory() as name:
