@@ -3,7 +3,7 @@
 import argparse, base64, gzip, hashlib, io, tarfile, zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.2.7"
+VERSION="0.2.8"
 def add_zip(z,path,content,executable=False):
     i=zipfile.ZipInfo(path,(2026,1,1,0,0,0));i.create_system=3;i.external_attr=(0o100755 if executable else 0o100644)<<16
     i.compress_type=zipfile.ZIP_DEFLATED;z.writestr(i,content)
@@ -32,6 +32,15 @@ def build_manager():
         "    sys.argv[0]=str(p); sys.path.insert(0,str(p)); runpy.run_path(str(p),run_name='__main__')\n"
         "ANBERHUB_OWNED_STORE").encode("ascii")
     manager=manager.replace(marker,bootstrap)
+    # The update archive retains three members: embed the new root updater
+    # in the verified manager so known legacy installs can migrate in-place.
+    updater=(ROOT/"device/update.sh").read_bytes().replace(b"\r\n",b"\n")
+    hm=b"""  wanted=$(sha256sum "$(dirname -- "$0")/update.sh" | cut -d' ' -f1) # EMBED_UPDATER_HASH"""
+    bm=b'    cat "$(dirname -- "$0")/update.sh" > "$tmp" # EMBED_UPDATER_BODY'
+    assert manager.count(hm)==manager.count(bm)==1 and b'ANBERHUB_UPDATER_V2' not in updater
+    manager=manager.replace(hm,b'  wanted='+hashlib.sha256(updater).hexdigest().encode("ascii"))
+    manager=manager.replace(bm,b"    cat > \"$tmp\" <<'ANBERHUB_UPDATER_V2'\n"+updater+b"ANBERHUB_UPDATER_V2")
+
     notices=(ROOT/"THIRD_PARTY_NOTICES.txt").read_bytes().replace(b"\r\n",b"\n")
     return manager+b"\n# Embedded font attribution:\n"+b"\n".join(b"# "+line for line in notices.splitlines())+b"\n"
 

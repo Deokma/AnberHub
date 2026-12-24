@@ -55,6 +55,31 @@ install_verified_port(){
   return 12
 }
 case "$action" in
+update-check|update-check-manual|update-apply)
+  root="$1"; shift
+  [ -d "$root" ] && [ ! -L "$root" ] && [ -f "$root/current" ] && [ ! -L "$root/current" ] || exit 2
+  updater="$root/update.sh"
+  [ -f "$updater" ] && [ ! -L "$updater" ] || exit 3
+  wanted=$(sha256sum "$(dirname -- "$0")/update.sh" | cut -d' ' -f1) # EMBED_UPDATER_HASH
+  current_hash=$(sha256sum "$updater" | cut -d' ' -f1)
+  if [ "$current_hash" != "$wanted" ]; then
+    # Migrate only the known old shipped updater, not a customized user script.
+    case "$current_hash" in a6df1b5e7a6a0d4de31ba3226d9a0def7b1e052052ae7908549ac481f751155a) ;; *) exit 3;; esac
+    tmp=$(mktemp "$root/.updater-v2.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    cat "$(dirname -- "$0")/update.sh" > "$tmp" # EMBED_UPDATER_BODY
+    [ "$(sha256sum "$tmp" | cut -d' ' -f1)" = "$wanted" ] || exit 5
+    [ ! -L "$updater" ] && [ "$(sha256sum "$updater" | cut -d' ' -f1)" = "$current_hash" ] || exit 3
+    backup="$root/update.sh.before-prompt"
+    [ ! -L "$backup" ] || exit 3
+    if [ ! -e "$backup" ]; then cp -n -- "$updater" "$backup" || exit 7; fi
+    [ -f "$backup" ] && [ "$(sha256sum "$backup" | cut -d' ' -f1)" = "$current_hash" ] || exit 3
+    chmod 755 "$tmp"
+    mv -f -- "$tmp" "$updater"
+    trap - EXIT
+  fi
+  exec /bin/sh "$updater" "--${action#update-}" "$@"
+  ;;
 store)
   export PATH="/opt/python/bin:$PATH"
   export LD_LIBRARY_PATH="/opt/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

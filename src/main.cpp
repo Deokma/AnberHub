@@ -28,6 +28,7 @@
 #include "my_library.hpp"
 #include "setup_wizard.hpp"
 #include "game_details.hpp"
+#include "update_offer.hpp"
 #include <future>
 #include <chrono>
 #include <memory>
@@ -249,6 +250,17 @@ int main(int argc,char**argv){
     if(returned)notice=hubError?"OldBits Hub closed with an error":"Returned from OldBits Hub";
     filter();if(!initialSelected.empty())for(size_t i=0;i<visible.size();i++)if(entries[visible[i]].id==initialSelected){selected=int(i);top=std::max(0,selected-(appearance::pageSize(style)-1));break;}SDL_StartTextInput();if(screenshot.empty()&&!returned&&source!=6&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
     const auto linkDir=catalog.parent_path();
+    app_update::Probe updateProbe;std::optional<app_update::Offer> updateOffer;
+    bool updateManual=false,showUpdate=false,updateDismissed=false;
+    std::string restartVersion,applyingVersion;
+    auto checkUpdates=[&](bool manual){
+        if(updateProbe.running()){if(manual){updateManual=true;notice="Checking for updates...";}return;}
+        updateManual=manual;
+        if(manual){updateDismissed=false;updateOffer.reset();notice="Checking for updates...";}
+        if(!updateProbe.begin(manager,linkDir,manual)&&manual)notice="Update helper unavailable; install the current preview ZIP";
+    };
+    if(screenshot.empty()&&!returned&&!startLibrary&&!startDownloads&&!startWizard)checkUpdates(false);
+
     const auto portsRoot=autoinstall.empty()?linkDir.parent_path():autoinstall.parent_path();
     downloads::History history(linkDir);bool queueBlocked=false;
     std::vector<my_library::Record> localGames;std::future<std::vector<my_library::Record>> libraryScan;
@@ -269,7 +281,7 @@ int main(int argc,char**argv){
 
     const auto phaseFile=linkDir/".anberhub-install-state";
     const auto storeFile=linkDir/".store-status";
-    auto installing=[&](){if(job>0&&(mode==5||mode==6)){auto st=owned_store::read(storeFile);return st&&st->mode=="installing";}if(job<=0||mode!=2)return false;std::ifstream in(phaseFile);std::string phase;return bool(std::getline(in,phase))&&phase=="installing";};
+    auto installing=[&](){if(job>0&&mode==7)return true;if(job>0&&(mode==5||mode==6)){auto st=owned_store::read(storeFile);return st&&st->mode=="installing";}if(job<=0||mode!=2)return false;std::ifstream in(phaseFile);std::string phase;return bool(std::getline(in,phase))&&phase=="installing";};
     std::string installKind;
     const auto sonicDir=sonicInstall(catalog);
     auto sonicUpdate=[&](const Entry& e){return sonicR12(e)&&!sonicDir.empty();};
@@ -428,6 +440,16 @@ int main(int argc,char**argv){
     };
     auto refresh=[&](){if(!job){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;notice=job>0?"Refreshing catalogue...":"Cannot start refresh";}};
     auto perform=[&](int action){
+        if(mode==7&&job)return;
+        if(showUpdate&&updateOffer){
+            if(action==6){showUpdate=false;updateDismissed=true;updateOffer.reset();notice="Update postponed";return;}
+            if(action==5&&!job){
+                auto o=*updateOffer;showUpdate=false;updateOffer.reset();updateDismissed=true;
+                job=spawn({"/bin/sh",manager.string(),"update-apply",linkDir.string(),o.version,o.hash,o.size});
+                if(job){mode=7;applyingVersion=o.version;notice="Updating AnberHub...";}
+                else notice="Could not start update; check again in Settings";
+            }return;
+        }
         if(home){
             if(homePage==6){
                 if(libraryConfirm){
@@ -504,7 +526,7 @@ int main(int argc,char**argv){
             }
             if(action==6){if(homePage){homePage=0;return;}if(job>0){if(!installing())kill(-job,SIGTERM);return;}running=false;return;}
             if(homePage==1){if(action==0)oldRow=std::max(0,oldRow-1);if(action==1)oldRow=std::min(2,oldRow+1);if(action==5)enterSection(2+oldRow);return;}
-            if(homePage==2){if(action==0)settingsRow=std::max(0,settingsRow-1);if(action==1)settingsRow=std::min(4,settingsRow+1);if(action==5){if(settingsRow==0){draft=style;appearanceRow=0;homePage=4;appearanceNotice.clear();}else if(settingsRow==1)refresh();else if(settingsRow==2)homePage=3;else if(settingsRow==3)openWizard(true);else if(!job)running=false;}return;}
+            if(homePage==2){if(action==0)settingsRow=std::max(0,settingsRow-1);if(action==1)settingsRow=std::min(5,settingsRow+1);if(action==5){if(settingsRow==0){draft=style;appearanceRow=0;homePage=4;appearanceNotice.clear();}else if(settingsRow==1)refresh();else if(settingsRow==2)homePage=3;else if(settingsRow==3)openWizard(true);else if(settingsRow==4)checkUpdates(true);else if(!job)running=false;}return;}
             if(homePage==3)return;
             auto homeTiles=style.visible();int last=int(homeTiles.size())-1;
             homeRow=std::clamp(homeRow,0,last);
@@ -626,6 +648,11 @@ int main(int argc,char**argv){
             if(ev.type==SDL_CONTROLLERBUTTONDOWN){switch(ev.cbutton.button){case SDL_CONTROLLER_BUTTON_DPAD_UP:perform(0);break;case SDL_CONTROLLER_BUTTON_DPAD_DOWN:perform(1);break;case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:perform(2);break;case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:perform(3);break;case SDL_CONTROLLER_BUTTON_X:perform(home||(source==6&&(romStage!=1||romSearch))||!customId.empty()||!storePromptId.empty()||searchEdit?4:11);break;case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:perform(4);break;case SDL_CONTROLLER_BUTTON_DPAD_LEFT:perform(9);break;case SDL_CONTROLLER_BUTTON_A:perform(5);break;case SDL_CONTROLLER_BUTTON_B:perform(6);break;case SDL_CONTROLLER_BUTTON_START:perform(7);break;case SDL_CONTROLLER_BUTTON_Y:perform(8);break;case SDL_CONTROLLER_BUTTON_BACK:perform(10);break;default:break;}}
         }
         if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;
+            if(mode==7){
+                if(app_update::current(linkDir)==applyingVersion){restartVersion=applyingVersion;running=false;}
+                else {notice="Update failed; previous version kept. Check again in Settings";applyingVersion.clear();}
+                mode=0;continue;
+            }
             if(history.active()&&mode!=1){
                 int code=WIFEXITED(status)?WEXITSTATUS(status):130;
                 std::string finalState=ok?(mode==3?"downloaded":"complete"):code==11?"queued":code==130?"cancelled":"error";
@@ -669,14 +696,20 @@ int main(int argc,char**argv){
             if(mode==2||mode==3)history.poll();
             else if(mode==5||mode==6){auto st=owned_store::read(storeFile);if(st)history.update(st->mode,st->detail);}
         }
-        if(running&&screenshot.empty()&&!queueBlocked&&!job&&romPending.empty()&&!confirm&&!libraryConfirm&&customId.empty()&&storePromptId.empty()&&linkPromptId.empty()&&!wizard){
+        if(auto result=updateProbe.poll()){
+            if(result->success&&result->offer&&result->offer->current==app_update::current(linkDir)&&!updateDismissed)updateOffer=std::move(result->offer);
+            else if(updateManual)notice=result->success&&!result->offer?"AnberHub is up to date":"Could not check for updates; try again in Settings";
+            updateManual=false;
+        }
+        if(updateOffer&&!job&&!wizard&&!confirm&&!libraryConfirm&&!cardOpen&&!browseOptions&&!searchEdit&&customId.empty()&&storePromptId.empty()&&linkPromptId.empty()&&!romSearch&&(home||source!=6||romStage<3))showUpdate=true;
+        if(running&&screenshot.empty()&&!showUpdate&&!queueBlocked&&!job&&romPending.empty()&&!confirm&&!libraryConfirm&&customId.empty()&&storePromptId.empty()&&linkPromptId.empty()&&!wizard){
             if(auto q=history.nextQueued()){
                 auto it=std::find_if(entries.begin(),entries.end(),[&](const Entry&e){return e.id==q->id;});
                 if(it!=entries.end()&&canQueue(*it)&&uint64_t(std::stoull(it->size))==q->total&&(q->kind=="own")==ownDownload(*it)){if(!startPackage(*it)&&history.nextQueued()&&history.nextQueued()->id==q->id)queueBlocked=true;}
                 else if(!history.cancelQueued(q->id,"Catalogue changed; open the game to confirm again")){queueBlocked=true;notice="Cannot update queue; Start retries";}
             }
         }
-        if(installing()&&mode!=6)notice="Installing with official PortMaster - please wait";
+        if(installing()&&mode!=6&&mode!=7)notice="Installing with official PortMaster - please wait";
         Uint32 now=SDL_GetTicks();
         if(linkReq&&(linkPoll||now-linkLastPoll>=1000)){
             if(auto st=handheld_link::status(linkDir,*linkReq))linkStat=std::move(st);
@@ -709,13 +742,13 @@ int main(int argc,char**argv){
             }else if(homePage==1||homePage==2){
                 const char* oldTitles[]={"Released games","Early access","Upcoming games"};
                 const char* oldDesc[]={"Available through OldBits Hub","Preview builds and early access","Not yet available for installation"};
-                const char* setTitles[]={"Appearance","Refresh catalogue","How to use AnberHub","First-time setup","Exit AnberHub"};
-                const char* setDesc[]={"Themes, layouts and home tiles","Get the newest available game listings","Learn controls and install steps","Review storage, layout and sources","Return to the console menu"};
-                for(int i=0;i<(homePage==1?3:5);i++){int h=homePage==1?100:59,y=80+i*(homePage==1?110:64);bool focus=i==(homePage==1?oldRow:settingsRow);
+                const char* setTitles[]={"Appearance","Refresh catalogue","How to use AnberHub","First-time setup","Check for updates","Exit AnberHub"};
+                const char* setDesc[]={"Themes, layouts and home tiles","Newest game listings","Controls and install steps","Storage, layout and sources","Check the AnberHub version","Return to the console menu"};
+                for(int i=0;i<(homePage==1?3:6);i++){int h=homePage==1?100:48,y=80+i*(homePage==1?110:54);bool focus=i==(homePage==1?oldRow:settingsRow);
                     aero::windowPanel(r,16,y,608,h,true);if(focus)aero::explorerSelection(r,19,y+3,602,h-6,1.f);
-                    label(r,32,y+12,homePage==1?oldTitles[i]:setTitles[i],2,ink);
-                    label(r,32,y+(homePage==1?40:32),homePage==1?oldDesc[i]:setDesc[i],1,quiet);
-                    if(focus)rightText(r,608,y+25,"A Open",1,linkBlue,90);
+                    label(r,32,y+(homePage==1?12:3),homePage==1?oldTitles[i]:setTitles[i],2,ink);
+                    label(r,32,y+(homePage==1?40:24),homePage==1?oldDesc[i]:setDesc[i],1,quiet);
+                    if(focus)rightText(r,608,y+(homePage==1?25:14),"A Open",1,linkBlue,90);
                 }
             }else if(homePage==4){
                 aero::windowPanel(r,16,80,314,320);aero::windowPanel(r,342,80,282,320);
@@ -1093,10 +1126,34 @@ int main(int argc,char**argv){
             label(r,68,283,"A CONFIRM   B BACK",2,accent);
         }
         }
+        if(showUpdate&&updateOffer){
+            const auto&o=*updateOffer;
+            aero::modal(r,46,99,548,280);label(r,66,119,"Update available",3,light);
+            label(r,66,163,"A new AnberHub version is ready.",2,muted);
+            aero::windowPanel(r,66,207,232,63,true);aero::windowPanel(r,342,207,232,63,true);
+            centerText(r,66,214,232,"Installed version",1,quiet);centerText(r,66,234,232,o.current,3,ink);
+            centerText(r,342,214,232,"New version",1,quiet);centerText(r,342,234,232,o.version,3,ink);
+            centerText(r,298,228,44,">",2,accent);
+            fit(r,66,281,"Download: "+rom_ui::size_text(std::stoull(o.size))+"  |  Your files and saves stay intact.",1,muted,508);
+            button(r,66,321,246,39,"A","Update now");button(r,328,321,246,39,"B","Later");
+        }
+        if(mode==7&&job){
+            aero::modal(r,46,145,548,190);label(r,66,166,"Updating AnberHub",3,light);
+            fit(r,66,207,"Installing version "+applyingVersion,2,accent,508);
+            paragraph(r,66,246,508,1,muted,"Downloading and validating the release. Please do not power off. AnberHub restarts when ready.",3,18);
+        }
         if(!screenshot.empty()&&SDL_GetTicks()-loopStart>=screenshotDelay){SDL_Surface*s=SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888);if(s){SDL_RenderReadPixels(r,nullptr,SDL_PIXELFORMAT_ARGB8888,s->pixels,s->pitch);SDL_SaveBMP(s,screenshot.c_str());SDL_FreeSurface(s);}break;}
         SDL_RenderPresent(r);SDL_Delay(16);
     }
     if(job>0){bool safe=!installing();if(safe)kill(-job,SIGTERM);int exitStatus=0;waitpid(job,&exitStatus,0);if(history.active())history.finish(WIFEXITED(exitStatus)&&WEXITSTATUS(exitStatus)==0?"complete":safe?"cancelled":"error","AnberHub closed");}gallery.reset();loader.reset();art.clear();coverart::release();hubfont::release();SDL_StopTextInput();if(pad)SDL_GameControllerClose(pad);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();
+    if(!restartVersion.empty()){
+        auto release=linkDir/"versions"/restartVersion;auto bin=release/"anberhub",nextManager=release/"manage.sh";
+        std::error_code ec;
+        if(app_update::current(linkDir)!=restartVersion||fs::is_symlink(release,ec)||!app_update::regular(bin)||!app_update::regular(nextManager))return 4;
+        std::vector<std::string> args{bin.string(),"--catalog",catalog.string(),"--manager",nextManager.string(),"--autoinstall",autoinstall.string()};
+        if(windowed)args.emplace_back("--windowed");std::vector<char*> av;for(auto& v:args)av.push_back(v.data());av.push_back(nullptr);
+        execv(bin.c_str(),av.data());return 4;
+    }
     if(launchSelected&&launchGame&&my_library::isLauncher(*launchGame,linkDir,portsRoot)){
         auto absolute=fs::absolute(launchGame->path);
         auto oldDir=fs::current_path();std::error_code ec;fs::current_path(absolute.parent_path(),ec);auto pid=ec?0:spawn({"/bin/sh",absolute.string()});fs::current_path(oldDir,ec);if(pid>0)waitpid(pid,nullptr,0);

@@ -2,7 +2,16 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**Local 0.2.7 library preview (not published). Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
+**Local 0.2.8 update-confirmation preview (not published). Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
+
+## Confirm updates (0.2.8 preview)
+
+AnberHub checks the release manifest in the background on launch. When a newer version is available, a dialog shows the installed version, offered version and package size. **A Update now** downloads and verifies only that exact offered release, then restarts AnberHub. **B Later** dismisses the offer for this session without downloading the archive. Settings → Check for updates checks again on demand. A network failure leaves the existing version available.
+
+- The new launcher no longer runs an automatic installer; calling the updater without a command is a no-op, preserving compatibility with the old launcher.
+- Existing installations with the exact known legacy updater are migrated by the verified manager, with the old script retained as `update.sh.before-prompt`. Customized updaters are not overwritten; install the full preview ZIP manually to obtain the new launcher/updater.
+- Manual update consent binds the version, SHA-256 and size. If the manifest changes during confirmation, it must be confirmed again. Existing ROMs, saves, sources, appearance and download history remain untouched. Rollback disables automatic offers; manual checking remains available. A previously staged identical release can be reselected after validation.
+- Local tests cover the declined offer, manifest changes, verified apply/restart and legacy migration. Catalog refresh and package downloads remain separate. The public manifest is unchanged until explicit publication.
 
 ## Library, downloads and setup (0.2.7 preview)
 
@@ -50,7 +59,7 @@ Open **Home → Settings → Appearance**. Change a value with Left/Right (or A)
 - Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34); the on-device installer and source backend use Python 3.
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
 - Compatible official PortMaster installation: choose A, confirm, download to the existing autoinstall directory, check size and upstream MD5, and invoke the installed official HarbourMaster CLI on that exact ZIP. No custom archive extraction. If the CLI is unavailable or fails, keep the verified ZIP for the normal PortMaster autoinstall workflow; do not report it installed. Existing differing ZIPs are never overwritten. Commercial ports still require the user’s owned game files.
-- HTTPS release manifest, SHA256 validation, staged app updates on launch, retained previous version, and rollback. Only known files of older AnberHub-owned releases are cleaned; saves, ROMs and other ports are untouched.
+- HTTPS release manifest, SHA256 validation, a user-confirmed update offer, retained previous version, and rollback. Only known files of older AnberHub-owned releases are cleaned; saves, ROMs and other ports are untouched.
 - Independent [GitHub Pages](https://deokma.github.io/AnberHub/) Explorer-style library: floating Aurora wallpaper, fixed-size artwork slots, asynchronous decoding, lazy loading, and incremental results. Own-port WebP covers are local; upstream artwork is displayed from the original services when available. Metadata refreshes daily.
 
 ## Install the preview (experimental)
@@ -61,7 +70,7 @@ OldBits is split into Released (Available), Early access, and Upcoming (Coming s
 
 Controls: D-pad up/down and left/right source, LB/RB page, X source, Y ready filter, Start refresh, A queue, B back/cancel. Keyboard: arrows, PageUp/Down, Tab, F6, F5, Enter and Escape. Hardware controller mapping remains to be verified on device.
 
-Rollback from a terminal: run the installed anberhub/update.sh --rollback. This restores the previous version and disables auto-update until the app-owned auto-update.disabled marker is removed. Updates are validated against SHA256 over HTTPS; the manifest is not separately signed yet.
+Rollback from a terminal: run the installed anberhub/update.sh --rollback. This restores the previous version and disables automatic update offers until the user manually confirms a new update or removes the app-owned auto-update.disabled marker. Updates are validated against SHA256 over HTTPS; the manifest is not separately signed yet.
 
 To undo the Sonic R12 test, close the game and use a file manager or SFTP to copy sonic-dx.aarch64.before-r12 over sonic-dx.aarch64 inside the installed sonicdx folder. Keep the backup. Case aliases on the same SD card are deduplicated by filesystem identity. If two distinct installations are found, or the installed executable has an unknown digest, use the manual ZIP instead. Back up your save before trying any new game build.
 
