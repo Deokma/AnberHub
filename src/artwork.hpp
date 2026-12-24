@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <memory>
+#include <map>
 #include <optional>
 #include <regex>
 #include <spawn.h>
@@ -121,6 +123,38 @@ public:
         int dw=std::max(1,int(w_*s)),dh=std::max(1,int(h_*s));SDL_Rect dst{x+(w-dw)/2,y+(h-dh)/2,dw,dh};
         SDL_SetTextureAlphaMod(p_,still?255:Uint8(std::min(180u,now-since_)*255u/180u));
         SDL_RenderCopy(r,p_,nullptr,&dst);
+    }
+};
+// At most 12 decoded GPU thumbnails and one asynchronous worker. No synchronous
+// disk or network requests in the frame loop, even when browsing a cover grid.
+class Gallery {
+    struct Tile {std::unique_ptr<Texture> texture;Uint32 touched;};
+    Loader loader_;
+    std::map<std::string,Tile> tiles_;
+    std::string pending_;
+    std::vector<std::string> wanted_;
+    Uint32 since_=0;
+public:
+    explicit Gallery(fs::path dir):loader_(std::move(dir)){}
+    void update(SDL_Renderer* r,const std::vector<std::string>& wanted,Uint32 now){
+        if(wanted!=wanted_){wanted_=wanted;since_=now;}
+        if(!pending_.empty()){
+            if(auto im=loader_.take(pending_)){
+                auto t=std::make_unique<Texture>();if(im->w)t->set(r,*im,now);
+                tiles_[pending_]={std::move(t),now};pending_.clear();
+                if(tiles_.size()>12){
+                    auto it=std::min_element(tiles_.begin(),tiles_.end(),[](const auto&a,const auto&b){return a.second.touched<b.second.touched;});
+                    tiles_.erase(it);
+                }
+            }
+        }
+        for(const auto& id:wanted_)if(auto it=tiles_.find(id);it!=tiles_.end())it->second.touched=now;
+        if(!pending_.empty()||now-since_<150)return;
+        for(const auto& id:wanted_)if(validId(id)&&!tiles_.count(id)){pending_=id;loader_.request(id);break;}
+    }
+    bool draw(SDL_Renderer* r,const std::string& id,int x,int y,int w,int h,Uint32 now,bool still){
+        auto it=tiles_.find(id);if(it==tiles_.end()||!it->second.texture->ready())return false;
+        it->second.texture->draw(r,x,y,w,h,now,still);return true;
     }
 };
 } // namespace artwork

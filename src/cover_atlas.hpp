@@ -4493,10 +4493,10 @@ inline const std::string keys[]={"deokma:everlastingsummer","deokma:graveyardkee
 inline const Uint16 *data[]={A0,A1,A2,A3,A4};
 
 inline SDL_Texture* textures[5]{};
-inline bool draw(SDL_Renderer*r,const std::string&id,int x,int y){
+inline bool draw(SDL_Renderer*r,const std::string&id,int x,int y,int w=W,int h=H){
  for(int i=0;i<5;i++)if(keys[i]==id){
    if(!textures[i]){textures[i]=SDL_CreateTexture(r,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STATIC,W,H);if(!textures[i])return false;SDL_UpdateTexture(textures[i],nullptr,data[i],W*2);}
-   SDL_Rect dst{x,y,W,H};SDL_RenderCopy(r,textures[i],nullptr,&dst);return true;
+   SDL_Rect dst{x,y,w,h};SDL_RenderCopy(r,textures[i],nullptr,&dst);return true;
  }return false;
 }
 inline void release(){for(auto&t:textures){if(t)SDL_DestroyTexture(t);t=nullptr;}}

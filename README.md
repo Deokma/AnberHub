@@ -2,15 +2,26 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**Local 0.2.5 preview (not published). Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**Local 0.2.6 appearance preview (not published). Not an official PortMaster or OldBits product. The new appearance controls are tested on a Linux SDL host; physical handheld verification is pending.**
+
+## Appearance preview (0.2.6)
+
+Open **Home → Settings → Appearance**. Change a value with Left/Right (or A), and view it immediately. Start saves the configuration; B cancels and restores the previous settings.
+
+- Four independent palettes: Aero Glass (default), Xbox-inspired NXE, Midnight and Classic. Animations can be turned off.
+- List + cover, six-cover grid, or a horizontal carousel for game catalogues. D-pad navigates according to the selected layout; LB/RB pages. A and Y retain their existing install/data actions. The ROM library retains its dedicated file-list workflow.
+- Optional larger list titles and a home-tile editor. In the editor: A hides/shows a section, LB/RB reorders it, Start accepts the draft, B undoes changes. Settings cannot be hidden. Restore defaults is available; Start commits all pending changes.
+- The compact `anberhub/.appearance.tsv` file persists on the SD card outside the versioned application folders. Invalid settings fall back to defaults. Only local UI preferences are written, never game or save data.
+- A bounded asynchronous artwork gallery holds at most 12 textures and fetches one cover at a time. Embedded covers work offline; other art appears as it becomes available. No new runtime dependencies.
+- Tests: `python3 tests/check_appearance_ui.py` after a host build; offline fixtures exercise themes, layouts, navigation, saving/cancelling and hiding/reordering tiles. Third-party themes, favorites and installation history are separate future additions.
 
 ## New handheld interface (0.2.5 preview)
 
 - Home: choose All games, PortMaster, OldBits, Deokma ports, ROM library or Settings with the D-pad and A. OldBits has separate released, early access and upcoming groups.
 - In the catalogue, up/down selects a game; left/right or LB/RB scrolls by a page. A confirms the visible package action, Y adds your original game files for supported ports. X opens search and filters; B returns to Home.
 - Search: D-pad and A choose characters; Y erases, Start applies. A USB keyboard works too.
-- Settings contains catalogue refresh, help and exit. Existing installation workflows and data are kept.
-- 0.2.4 uses one 640×480 grid with matching panel edges, eight evenly spaced catalogue rows, consistent button heights, centred keyboard keys and measured text wrapping.
+- Settings contains appearance, catalogue refresh, help and exit. Existing installation workflows and data are kept.
+- 0.2.4 uses one 640×480 grid with matching panel edges, evenly spaced catalogue rows, consistent button heights, centred keyboard keys and measured text wrapping.
 
 ### 0.2.5 UI review fixes (local preview; not published)
 

@@ -10,6 +10,18 @@ namespace aero {
 // both GLES and SDL's software renderer at 640x480.
 struct Rgba { Uint8 r,g,b,a; };
 inline constexpr Rgba white{237,250,255,255};
+struct Palette { Rgba bgTop,bgBottom,wave,borderTop,borderBottom,panelTop,panelBottom,barTop,barBottom,selectBorder,selectTop,selectBottom,glassTop,glassBottom; int radius; };
+inline constexpr Palette palettes[]={
+ {{65,132,174,255},{13,50,91,255},{177,229,255,255},{224,248,255,236},{119,170,201,245},{249,253,255,248},{218,234,244,249},{245,252,255,243},{166,207,230,242},{122,191,225,230},{237,251,255,255},{155,217,243,255},{26,65,101,232},{9,29,56,238},5},
+ {{92,130,57,255},{25,52,33,255},{176,238,108,255},{227,245,201,255},{103,151,70,255},{250,252,242,255},{224,233,206,255},{248,251,236,255},{182,214,147,255},{93,159,36,255},{242,255,218,255},{166,222,105,255},{56,99,48,255},{21,46,27,255},5},
+ {{27,31,48,255},{9,11,22,255},{124,115,226,255},{72,79,112,255},{40,44,71,255},{43,48,70,255},{30,34,54,255},{48,55,81,255},{31,38,60,255},{130,119,239,255},{81,71,153,255},{50,47,103,255},{51,49,88,255},{20,20,40,255},6},
+ {{114,118,130,255},{65,70,85,255},{224,227,234,255},{240,241,242,255},{99,104,115,255},{248,248,247,255},{235,236,235,255},{252,252,251,255},{211,215,220,255},{91,106,132,255},{230,238,255,255},{174,191,221,255},{73,80,96,255},{36,41,53,255},0}
+};
+inline int themeIndex=0;
+inline bool animated=true;
+inline const Palette& palette(){return palettes[themeIndex];}
+inline void setTheme(int index,bool motion){themeIndex=std::clamp(index,0,3);animated=motion;}
+
 inline Rgba lerp(Rgba a,Rgba b,float t) {
     t=std::clamp(t,0.0f,1.0f);
     auto c=[t](Uint8 x,Uint8 y){return static_cast<Uint8>(x+(y-x)*t+0.5f);};
@@ -47,16 +59,16 @@ inline void gradient(SDL_Renderer* r,int x,int y,int w,int h,Rgba a,Rgba b,int r
 }
 inline void background(SDL_Renderer* r,Uint32 now=0) {
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
-    gradient(r,0,0,640,480,{65,132,174,255},{13,50,91,255},0,12);
+    gradient(r,0,0,640,480,palette().bgTop,palette().bgBottom,0,12);
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
     // Four low-cost, independent flowing light bands, time based (not frame based).
-    for(int band=0;band<4;band++){
+    if(animated&&themeIndex!=3)for(int band=0;band<4;band++){
         float phase=float(now%24000)/24000.0f*6.283185f+band*1.35f;
         for(int d=0;d<7;d++){
             SDL_Point points[33];
             for(int n=0;n<33;n++){int x=n*20;float wave=std::sin(x*.005f+phase)*38;
                 points[n]={x,95+band*92+int(wave)-x/5+d*2};}
-            SDL_SetRenderDrawColor(r,band%2?124:177,229,255,Uint8(15+(6-d)*2));
+            SDL_SetRenderDrawColor(r,palette().wave.r,palette().wave.g,palette().wave.b,Uint8(15+(6-d)*2));
             SDL_RenderDrawLines(r,points,33);
         }
     }
@@ -64,17 +76,16 @@ inline void background(SDL_Renderer* r,Uint32 now=0) {
 }
 inline void windowPanel(SDL_Renderer*r,int x,int y,int w,int h,bool bar=false){
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
-    gradient(r,x+2,y+3,w,h,{0,20,45,95},{0,16,40,130},5);
-    gradient(r,x,y,w,h,{224,248,255,236},{119,170,201,245},5);
-    gradient(r,x+2,y+2,w-4,h-4,bar?Rgba{245,252,255,243}:Rgba{249,253,255,248},
-             bar?Rgba{166,207,230,242}:Rgba{218,234,244,249},4,8);
-    fill(r,x+6,y+1,w-12,1,{251,255,255,245});
+    gradient(r,x+2,y+3,w,h,{0,20,45,95},{0,16,40,130},palette().radius);
+    gradient(r,x,y,w,h,palette().borderTop,palette().borderBottom,palette().radius);
+    gradient(r,x+2,y+2,w-4,h-4,bar?palette().barTop:palette().panelTop,bar?palette().barBottom:palette().panelBottom,std::max(0,palette().radius-1),8);
+    fill(r,x+6,y+1,w-12,1,themeIndex==2?Rgba{110,116,166,200}:Rgba{251,255,255,245});
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
 }
 inline void explorerSelection(SDL_Renderer*r,int x,int y,int w,int h,float activity){
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
-    gradient(r,x,y,w,h,{122,191,225,230},{79,150,192,230},4,3);
-    gradient(r,x+1,y+1,w-2,h-2,{237,251,255,255},{155,217,243,255},3,3);
+    gradient(r,x,y,w,h,palette().selectBorder,palette().selectBorder,std::max(0,palette().radius-1),3);
+    gradient(r,x+1,y+1,w-2,h-2,palette().selectTop,palette().selectBottom,std::max(0,palette().radius-2),3);
     fill(r,x+3,y+1,w-6,1,{255,255,255,Uint8(160+90*std::clamp(activity,0.0f,1.0f))});
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
 }
@@ -83,8 +94,7 @@ inline void glass(SDL_Renderer* r,int x,int y,int w,int h,bool raised=false,bool
     gradient(r,x+2,y+4,w,h,{0,6,20,75},{1,6,14,125},7);
     gradient(r,x,y,w,h,raised?Rgba{144,206,246,218}:Rgba{99,167,220,192},
              {22,62,107,223},7);
-    gradient(r,x+1,y+1,w-2,h-2,dark?Rgba{13,40,67,238}:Rgba{26,65,101,232},
-             {9,29,56,238},6,7);
+    gradient(r,x+1,y+1,w-2,h-2,palette().glassTop,palette().glassBottom,themeIndex==3?0:6,7);
     // Classic glossy upper-edge sheen, intentionally shallow so text stays readable.
     gradient(r,x+3,y+3,w-6,std::min(17,h/3),{195,234,255,32},{187,229,255,0},4,3);
     fill(r,x+7,y+1,w-14,1,{213,244,255,125});
@@ -134,7 +144,7 @@ public:
     void reset(float y,Uint32 now){from_=to_=y;start_=now;started_=true;}
     float position(Uint32 now) const {
         if(!started_)return to_;
-        float t=std::min(1.0f,static_cast<float>(now-start_)/145.0f);
+        float t=animated?std::min(1.0f,static_cast<float>(now-start_)/145.0f):1.0f;
         float eased=1.0f-(1.0f-t)*(1.0f-t)*(1.0f-t);
         return from_+(to_-from_)*eased;
     }
@@ -146,7 +156,7 @@ public:
     int pixel(Uint32 now) const {return static_cast<int>(std::lround(position(now)));}
     float activity(Uint32 now) const {
         if(from_==to_)return .55f;
-        float t=std::min(1.0f,static_cast<float>(now-start_)/145.0f);
+        float t=animated?std::min(1.0f,static_cast<float>(now-start_)/145.0f):1.0f;
         return .55f+.45f*(1.0f-t);
     }
 };
