@@ -1,0 +1,127 @@
+#!/bin/sh
+# AnberHub updater protocol v2: no update without explicit version approval.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+BASE='https://deokma.github.io/AnberHub/download'
+action="${1:-}"
+# Legacy launchers invoke this with no arguments. Never install silently.
+[ -n "$action" ] || exit 0
+shift
+valid_version(){ printf '%s\n' "$1" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'; }
+[ -f "$ROOT/current" ] && [ ! -L "$ROOT/current" ] && [ -d "$ROOT/versions" ] && [ ! -L "$ROOT/versions" ] || exit 2
+current=$(cat "$ROOT/current"); valid_version "$current" || exit 2
+manifest="" archive="" stage="" lock="" pointer=""
+cleanup(){
+  [ -z "$manifest" ] || rm -f -- "$manifest"
+  [ -z "$archive" ] || rm -f -- "$archive"
+  [ -z "$pointer" ] || rm -f -- "$pointer"
+  if [ -n "$stage" ] && [ -d "$stage" ] && [ ! -L "$stage" ]; then
+    rm -f -- "$stage/anberhub" "$stage/manage.sh" "$stage/catalog.tsv" "$stage/.anberhub-owned"
+    rmdir "$stage" 2>/dev/null || true
+  fi
+  [ -z "$lock" ] || rmdir "$lock" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+lock_update(){
+  mkdir "$ROOT/.update.lock" 2>/dev/null || exit 3
+  lock="$ROOT/.update.lock"
+  # Re-read after locking; do not overwrite a concurrent version change.
+  [ "$(cat "$ROOT/current")" = "$current" ] || exit 3
+}
+write_pointer(){
+  [ ! -L "$ROOT/$1" ] || exit 3
+  pointer=$(mktemp "$ROOT/.pointer.XXXXXX")
+  printf '%s\n' "$2" > "$pointer"
+  mv -f -- "$pointer" "$ROOT/$1"
+  pointer=""
+}
+if [ "$action" = --rollback ]; then
+  [ "$#" -eq 0 ] || exit 2
+  lock_update
+  [ -f "$ROOT/previous" ] && [ ! -L "$ROOT/previous" ] || exit 3
+  prev=$(cat "$ROOT/previous")
+  valid_version "$prev" && [ -f "$ROOT/versions/$prev/.anberhub-owned" ] && [ ! -L "$ROOT/versions/$prev" ] || exit 3
+  [ ! -L "$ROOT/auto-update.disabled" ] || exit 3
+  : > "$ROOT/auto-update.disabled"
+  write_pointer previous "$current"
+  write_pointer current "$prev"
+  printf 'Rolled back to %s; automatic update offers disabled\n' "$prev"
+  exit 0
+fi
+case "$action" in
+  --check) [ "$#" -eq 0 ] || exit 2; [ ! -e "$ROOT/auto-update.disabled" ] || exit 0;;
+  --check-manual) [ "$#" -eq 0 ] || exit 2;;
+  --apply) [ "$#" -eq 3 ] || exit 2; expected_version=$1; expected_hash=$2; expected_size=$3; lock_update;;
+  *) exit 2;;
+esac
+# Prefer IPv4 on handheld networks with broken AAAA resolution.
+# Retry normally only for address/connection timeouts; keep TLS verification.
+fetch_https(){
+  if curl -4 "$@"; then return 0; else rc=$?; fi
+  case "$rc" in 6|7|28) curl "$@";; *) return "$rc";; esac
+}
+for tool in curl sha256sum tar grep awk cmp; do command -v "$tool" >/dev/null || exit 2; done
+manifest=$(mktemp "$ROOT/.manifest.XXXXXX")
+fetch_https --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 8 --max-filesize 4096 -o "$manifest" "$BASE/release.tsv"
+[ "$(wc -c < "$manifest" | tr -d ' ')" -le 4096 ] || exit 2
+[ "$(sed -n '1p' "$manifest")" = "$(printf 'ANBERHUB-RELEASE\t1')" ] || exit 2
+awk -F '\t' 'NR==2 && NF==3 {ok=1} END{exit !(NR==2&&ok)}' "$manifest" || exit 2
+IFS="$(printf '\t')" read -r version hash size <<END
+$(sed -n '2p' "$manifest")
+END
+valid_version "$version" || exit 2
+[ "${#hash}" -eq 64 ] || exit 2
+case "$hash" in *[!0-9a-f]*) exit 2;; esac
+case "$size" in ''|*[!0-9]*) exit 2;; esac
+[ "${#size}" -le 8 ] && [ "$size" -gt 0 ] && [ "$size" -le 20971520 ] || exit 2
+newer=$(awk -v v="$version" -v c="$current" 'BEGIN{split(v,a,".");split(c,b,".");for(i=1;i<=3;i++){if(a[i]+0>b[i]+0){print 1;exit}if(a[i]+0<b[i]+0){print 0;exit}}print 0}')
+if [ "$action" != --apply ]; then
+  [ "$newer" = 1 ] || exit 0
+  printf 'ANBERHUB-UPDATE\t1\n%s\t%s\t%s\t%s\n' "$current" "$version" "$hash" "$size"
+  exit 0
+fi
+# Re-fetch and compare the exact manifest offered to the player. A changed
+# release needs another confirmation; an outdated version cannot be applied.
+[ "$newer" = 1 ] && [ "$version" = "$expected_version" ] && [ "$hash" = "$expected_hash" ] && [ "$size" = "$expected_size" ] || exit 6
+target="$ROOT/versions/$version"
+reuse=0
+if [ -e "$target" ] || [ -L "$target" ]; then
+  [ -d "$target" ] && [ ! -L "$target" ] && [ -f "$target/.anberhub-owned" ] && [ ! -L "$target/.anberhub-owned" ] && [ "$(cat "$target/.anberhub-owned")" = "$version" ] || exit 3
+  reuse=1
+fi
+[ ! -L "$ROOT/previous" ] || exit 3
+archive=$(mktemp "$ROOT/.release.XXXXXX")
+fetch_https --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 90 --max-filesize "$size" -o "$archive" "$BASE/anberhub-$version.tar.gz"
+[ "$(wc -c < "$archive" | tr -d ' ')" = "$size" ] || exit 5
+[ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$hash" ] || exit 5
+[ "$(tar -tzf "$archive" | LC_ALL=C sort)" = "$(printf 'anberhub\ncatalog.tsv\nmanage.sh')" ] || exit 5
+stage=$(mktemp -d "$ROOT/versions/.stage.XXXXXX")
+for file in anberhub manage.sh catalog.tsv; do tar -xOzf "$archive" "$file" > "$stage/$file"; [ -s "$stage/$file" ] || exit 5; done
+[ "$(sed -n '1p' "$stage/catalog.tsv")" = "$(printf 'ANBERHUB\t1')" ] || exit 5
+chmod 755 "$stage/anberhub" "$stage/manage.sh"
+printf '%s\n' "$version" > "$stage/.anberhub-owned"
+# Never interrupt the atomic pointer transition after a complete archive is verified.
+trap '' HUP INT TERM
+[ "$(cat "$ROOT/current")" = "$current" ] || exit 3
+if [ "$reuse" = 1 ]; then
+  [ -d "$target" ] && [ ! -L "$target" ] || exit 3
+  for file in anberhub manage.sh catalog.tsv .anberhub-owned; do
+    [ -f "$target/$file" ] && [ ! -L "$target/$file" ] && cmp -s "$stage/$file" "$target/$file" || exit 3
+  done
+else
+  [ ! -e "$target" ] && [ ! -L "$target" ] || exit 3
+  mv "$stage" "$target"; stage=""
+fi
+write_pointer previous "$current"
+write_pointer current "$version"
+if [ -f "$ROOT/auto-update.disabled" ] && [ ! -L "$ROOT/auto-update.disabled" ]; then rm -f -- "$ROOT/auto-update.disabled" || true; fi
+for path in "$ROOT"/versions/*; do
+  [ -d "$path" ] && [ ! -L "$path" ] || continue
+  v=$(basename "$path"); valid_version "$v" || continue
+  [ "$v" != "$version" ] && [ "$v" != "$current" ] || continue
+  [ -f "$path/.anberhub-owned" ] && [ ! -L "$path/.anberhub-owned" ] && [ "$(cat "$path/.anberhub-owned")" = "$v" ] || continue
+  rm -f -- "$path/anberhub" "$path/manage.sh" "$path/catalog.tsv" "$path/.anberhub-owned" || true
+  rmdir "$path" 2>/dev/null || true
+done
+printf 'Updated AnberHub to %s\n' "$version"

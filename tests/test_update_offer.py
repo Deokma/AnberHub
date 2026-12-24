@@ -8,7 +8,7 @@ class UpdateOfferTest(unittest.TestCase):
             d=pathlib.Path(name);app=d/'anberhub';app.mkdir();(app/'versions').mkdir()
             (app/'current').write_text('0.2.7\n')
             updater=app/'update.sh'
-            with zipfile.ZipFile(ROOT/'docs/download/AnberHub-muOS-preview.zip') as z:old=z.read('anberhub/update.sh')
+            old=(ROOT/'tests/fixtures/update-v1.sh').read_bytes()
             updater.write_bytes(old)
             manager=d/'manage.sh';manager.write_bytes(build_manager())
             bindir=d/'bin';bindir.mkdir();curl=bindir/'curl'
@@ -30,9 +30,7 @@ class UpdateOfferTest(unittest.TestCase):
             (app/'current').write_text('0.2.8\n')
             updater=app/'update.sh'
             fixed=(ROOT/'device/update.sh').read_bytes()
-            start=fixed.index(b'# Prefer IPv4 on handheld')
-            end=fixed.index(b'for tool in curl sha256sum',start)
-            old=(fixed[:start]+fixed[end:]).replace(b'fetch_https --fail',b'curl --fail')
+            old=(ROOT/'tests/fixtures/update-v2.sh').read_bytes()
             self.assertEqual(hashlib.sha256(old).hexdigest(),'968edda6907ff6fe45acfbde172ba40e7d32de98d33ec759a6e928c2573f76cf')
             updater.write_bytes(old)
             manager=d/'manage.sh';manager.write_bytes(build_manager())
@@ -62,6 +60,21 @@ cp "$MANIFEST" "$out"
             log.write_text('');env['FAIL_CODE']='0'
             r=subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True,capture_output=True,text=True)
             self.assertEqual(log.read_text().splitlines(),['ipv4'])
+            old_dir=app/'versions/0.2.8';old_dir.mkdir();(old_dir/'.anberhub-owned').write_text('0.2.8\n')
+            (old_dir/'manage.sh').write_text('  wanted='+hashlib.sha256(old).hexdigest()+'\n')
+            (app/'previous').write_text('0.2.8\n');(app/'current').write_text('0.2.10\n')
+            subprocess.run(['sh',updater,'--rollback'],env=env,check=True,capture_output=True)
+            self.assertEqual(updater.read_bytes(),old);self.assertEqual((app/'current').read_text(),'0.2.8\n')
+            # Hardware hotfix is independently accepted and backed up.
+            hotfix=(ROOT/'tests/fixtures/update-v2-ipv4.sh').read_bytes()
+            updater.write_bytes(hotfix)
+            subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True,capture_output=True)
+            self.assertEqual(updater.read_bytes(),fixed)
+            self.assertEqual((app/'update.sh.before-network-hotfix').read_bytes(),hotfix)
+            (old_dir/'manage.sh').write_text('  wanted='+hashlib.sha256(hotfix).hexdigest()+'\n')
+            (app/'previous').write_text('0.2.8\n');(app/'current').write_text('0.2.10\n')
+            subprocess.run(['sh',updater,'--rollback'],env=env,check=True,capture_output=True)
+            self.assertEqual(updater.read_bytes(),hotfix)
     @unittest.skipUnless(shutil.which('c++'),'compiler unavailable')
     def test_cpp_strict_offer_parser(self):
         with tempfile.TemporaryDirectory() as name:

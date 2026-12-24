@@ -33,13 +33,13 @@ with tempfile.TemporaryDirectory(prefix='anberhub-update-ui-') as name:
  subprocess.run(['objcopy','--redefine-sym','main=anberhub_fixture_entry',cm/'src/main.cpp.o',engine],check=True)
  (d/'driver.cpp').write_text(driver);subprocess.run(['c++',d/'driver.cpp',engine,'-o',exe,*libs,'-pthread'],check=True)
  out=ROOT/'build/update-preview';out.mkdir(parents=True,exist_ok=True)
- for choice in ('preview','B','A'):
+ for choice in ('settings','preview','B','A'):
   root=d/choice;root.mkdir();app=root/'anberhub';app.mkdir();release=app/'versions/0.2.7';release.mkdir(parents=True)
   (app/'current').write_text('0.2.7\n');(release/'.anberhub-owned').write_text('0.2.7\n')
   catalog=app/'catalog.tsv';catalog.write_bytes((ROOT/'docs/catalog.tsv').read_bytes())
   (app/'saves').mkdir();(app/'saves/keep.sav').write_bytes(b'keep saves')
   manager=release/'manage.sh';manager.write_bytes(build_manager())
-  with zipfile.ZipFile(ROOT/'docs/download/AnberHub-muOS-preview.zip') as z:(app/'update.sh').write_bytes(z.read('anberhub/update.sh'))
+  (app/'update.sh').write_bytes((ROOT/'tests/fixtures/update-v1.sh').read_bytes())
   fixtures=root/'fixtures';fixtures.mkdir();(fixtures/'catalog.tsv').write_bytes(catalog.read_bytes())
   archive=fixtures/'anberhub-0.2.8.tar.gz'
   with tarfile.open(archive,'w:gz') as z:
@@ -50,6 +50,13 @@ with tempfile.TemporaryDirectory(prefix='anberhub-update-ui-') as name:
   curl.write_text('#!/bin/sh\nset -eu\nwhile [ "$#" -gt 0 ]; do case "$1" in -o) out="$2";shift;; https://*) url="$1";; esac;shift;done\nprintf "%s\\n" "$url" >> "$LOG"\ncp "$FIXTURES/$(basename "$url")" "$out"\n');curl.chmod(0o755)
   env={**os.environ,'PATH':str(bindir)+':'+os.environ['PATH'],'LOG':str(root/'curl.log'),'FIXTURES':str(fixtures),'RESTART_MARKER':str(root/'restarted'),'SDL_VIDEODRIVER':'dummy','SDL_AUDIODRIVER':'dummy'}
   args=[exe,'--catalog',catalog,'--manager',manager]
+  if choice=='settings':
+   (app/'current').write_text('0.2.10\n')
+   env['KEYS']='DDRA';args+=['--screenshot',out/'settings-version.bmp']
+   subprocess.run(args,env=env,check=True,timeout=15)
+   assert (out/'settings-version.bmp').stat().st_size>500000
+   assert not (root/'curl.log').exists()
+   continue
   if choice=='preview':
    # Settings -> Check for updates. Captures actual asynchronously discovered offer.
    env['KEYS']='DDRADDDDA';args+=['--screenshot',out/'update-offer.bmp','--screenshot-delay','1300']

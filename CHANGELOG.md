@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.2.10 — local preview (not published)
+## 0.2.10 — ARM64 preview
 
+- Settings displays the installed version from the current release pointer.
 - Update checks and downloads prefer IPv4, with a bounded fallback to the normal address family only after connectivity errors. TLS verification stays enabled.
 - Known previous confirmation updater migrates safely with a separate backup. A customized script is still not replaced.
 - Specific update failure status for DNS, connection, timeout, HTTP, TLS and invalid local update helper. ROM listing text reflects configured metadata catalogs.

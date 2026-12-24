@@ -250,6 +250,7 @@ int main(int argc,char**argv){
     if(returned)notice=hubError?"OldBits Hub closed with an error":"Returned from OldBits Hub";
     filter();if(!initialSelected.empty())for(size_t i=0;i<visible.size();i++)if(entries[visible[i]].id==initialSelected){selected=int(i);top=std::max(0,selected-(appearance::pageSize(style)-1));break;}SDL_StartTextInput();if(screenshot.empty()&&!returned&&source!=6&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
     const auto linkDir=catalog.parent_path();
+    const auto installedVersion=app_update::current(linkDir);
     app_update::Probe updateProbe;std::optional<app_update::Offer> updateOffer;
     bool updateManual=false,showUpdate=false,updateDismissed=false;
     std::string restartVersion,applyingVersion;
@@ -719,7 +720,7 @@ int main(int argc,char**argv){
         aero::background(r,screenshot.empty()?now:3200);
         aero::windowPanel(r,16,12,608,56,true);
         label(r,28,15,"AnberHub",3,ink);
-        rightText(r,612,20,home?(homePage==6?"My library":homePage==7?"Downloads":homePage==8?"First setup":"Home"):cardOpen?"Game details":displaySection(source),2,ink,300);
+        rightText(r,612,20,home?(homePage==6?"My library":homePage==7?"Downloads":homePage==8?"First setup":homePage==2?(installedVersion.empty()?"Version unknown":"Version "+installedVersion):"Home"):cardOpen?"Game details":displaySection(source),2,ink,300);
         const std::string breadcrumb=home?(homePage==1?"Home  /  OldBits":homePage==2?"Home  /  Settings":homePage==3?"Home  /  Help":homePage==4?"Settings  /  Appearance":homePage==5?"Appearance  /  Home tiles":homePage==6?"Home  /  My library":homePage==7?"Home  /  Download center":homePage==8?"AnberHub  /  First setup":"Your games, one place"):source==6?ui_ux::romBreadcrumb(romStage==0||!romSnapshot||!romSnapshot->system(romSystem)?std::string_view{}:std::string_view(romSnapshot->system(romSystem)->name)):std::string("Home  /  ")+displaySection(source)+"  |  "+ui_ux::count(visible.size(),"game","games")+(ready?"  |  Ready only":"")+(query.empty()?"":"  |  "+query);
         fit(r,28,46,breadcrumb,1,quiet,584);
         if(home){

@@ -43,6 +43,24 @@ if [ "$action" = --rollback ]; then
   prev=$(cat "$ROOT/previous")
   valid_version "$prev" && [ -f "$ROOT/versions/$prev/.anberhub-owned" ] && [ ! -L "$ROOT/versions/$prev" ] || exit 3
   [ ! -L "$ROOT/auto-update.disabled" ] || exit 3
+  # Restore an exact prior confirmation updater when its old manager requires
+  # it. Never restore the pre-confirmation updater: its no-arg invocation
+  # would silently install. Only the two known prompt versions are accepted.
+  previous_manager="$ROOT/versions/$prev/manage.sh"
+  if [ -f "$previous_manager" ] && [ ! -L "$previous_manager" ]; then
+    needs=$(sed -n 's/^  wanted=\([0-9a-f]*\)$/\1/p' "$previous_manager" | head -n 1)
+    restore=""
+    case "$needs" in
+      968edda6907ff6fe45acfbde172ba40e7d32de98d33ec759a6e928c2573f76cf) restore="$ROOT/update.sh.before-network";;
+      5f0f09b89057d017f6093de7a92904d5e07c4f8ae850d1136cb6401a8e3cfae3) restore="$ROOT/update.sh.before-network-hotfix";;
+    esac
+    if [ -n "$restore" ] && [ "$(sha256sum "$ROOT/update.sh" | cut -d' ' -f1)" != "$needs" ]; then
+      [ -f "$restore" ] && [ ! -L "$restore" ] && [ "$(sha256sum "$restore" | cut -d' ' -f1)" = "$needs" ] || exit 3
+      pointer=$(mktemp "$ROOT/.rollback-updater.XXXXXX")
+      cat "$restore" > "$pointer"; chmod 755 "$pointer"
+      mv -f -- "$pointer" "$ROOT/update.sh"; pointer=""
+    fi
+  fi
   : > "$ROOT/auto-update.disabled"
   write_pointer previous "$current"
   write_pointer current "$prev"
