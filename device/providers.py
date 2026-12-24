@@ -19,6 +19,29 @@ ID=re.compile(r'[a-z0-9][a-z0-9_-]{0,39}\Z')
 HOST=re.compile(r'[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z')
 class ProviderError(ValueError):pass
 
+
+def catalog_error_reason(exc):
+    # Expose only fixed messages and HTTP status codes, never URLs, headers,
+    # credentials, or raw exception messages from an external service.
+    if isinstance(exc, socket.gaierror):return 'Source DNS resolution failed'
+    if isinstance(exc, ssl.SSLCertVerificationError):return 'Source TLS certificate verification failed'
+    if isinstance(exc, ssl.SSLError):return 'Source TLS connection failed'
+    if isinstance(exc, TimeoutError):return 'Source connection timed out'
+    if isinstance(exc, ProviderError):
+        detail=str(exc)
+        if re.fullmatch(r'HTTP [1-5][0-9]{2} from source',detail):return detail
+        if detail in {
+            'Catalog response too large','Catalog request time limit exceeded',
+            'Cannot connect to source','Expected HTML or archive URL',
+            'Invalid catalog','Invalid catalog cache','Private or local source address refused',
+            'Redirect disabled or missing location','URL host not allowlisted',
+            'Source hop limit exceeded','Source link loop','Unsupported HTTP encoding',
+            'Required license marker not found','Regex time limit exceeded',
+            'Multiple matching links; refine source selector'
+        }:return detail
+    if isinstance(exc,http.client.HTTPException):return 'Invalid HTTP response from source'
+    return 'Catalog request or cache operation failed'
+
 def require(ok,message):
     if not ok:raise ProviderError(message)
 

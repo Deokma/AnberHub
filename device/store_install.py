@@ -479,6 +479,12 @@ SAFE_ERROR_REASONS=frozenset({
     'Invalid platform map',
     'Invalid catalog',
     'Catalog fetch failed',
+    'Catalog request time limit exceeded',
+    'Source DNS resolution failed',
+    'Cannot connect to source',
+    'Source TLS certificate verification failed',
+    'Source TLS connection failed',
+    'Invalid HTTP response from source',
     'Catalog response too large',
     'Invalid catalog selection',
     'Catalog changed; Start Refresh',
@@ -566,6 +572,7 @@ SAFE_ERROR_REASONS=frozenset({
 
 def safe_error_reason(exc):
     if isinstance(exc,TimeoutError):return 'Source connection timed out'
+    if isinstance(exc, (ssl.SSLError, http.client.HTTPException)):return providers.catalog_error_reason(exc)
     # Never surface arbitrary exception strings: archive paths, links, cookies,
     # account names and parser input may otherwise appear in the status file.
     if isinstance(exc,ValueError):

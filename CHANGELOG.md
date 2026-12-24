@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.13 — catalog diagnostics
+
+- Show a safe HTTP status, DNS, TLS, timeout or cache error for failed catalog refreshes. Existing cache stays intact and failed requests are not retried.
+- Add offline error and cache-preservation regressions.
+
 ## 0.2.12 — ROM catalog browser and platform validation
 
 - Selecting a catalog source opens its own results instead of the URL keyboard. Start refreshes only that provider; back returns to Download sources.

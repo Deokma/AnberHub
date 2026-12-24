@@ -118,7 +118,7 @@ def write_list(app,system_id,status,refresh=False,source_id=None):
             if not _safe_field(basename,MAX_BASENAME_BYTES):
                 continue
             add('rom',system_id,basename,str(size))
-    catalog_errors=0;catalog_items=0;truncated=False
+    catalog_errors=[];catalog_items=0;truncated=False
     if system_id!='all':
         deadline=time.monotonic()+120
         for cid,config in eligible.items():
@@ -129,9 +129,9 @@ def write_list(app,system_id,status,refresh=False,source_id=None):
                 try:
                     data=providers.catalog_cached(app,config,system_id,refresh=refresh,
                          progress=lambda detail:status.write('checking',detail))
-                except (OSError,ValueError,http.client.HTTPException):
-                    catalog_errors+=1 # Preserve old valid cached entries on failure.
-            elif refresh or stale:catalog_errors+=1
+                except (OSError,ValueError,http.client.HTTPException) as exc:
+                    catalog_errors.append(providers.catalog_error_reason(exc)) # Preserve old valid cache.
+            elif refresh or stale:catalog_errors.append('Catalog request time limit exceeded')
             if not data:continue
             for item in data['items']:
                 if catalog_items>=1500 or used+len(item['title'].encode('utf-8'))+128>MAX_LIST_BYTES:
@@ -159,7 +159,9 @@ def write_list(app,system_id,status,refresh=False,source_id=None):
         if os.path.exists(tmp):
             os.unlink(tmp)
     detail='ROM platforms ready'
-    if catalog_errors:detail='Catalog fetch failed; previous cache kept' if source_id else 'Some source catalogs unavailable; previous cache kept'
+    if catalog_errors:
+        prefix='Catalog fetch failed' if source_id else 'Some source catalogs unavailable'
+        detail=f'{prefix} - {catalog_errors[0]} - previous cache kept' if catalog_items else f'{prefix} - {catalog_errors[0]}'
     elif truncated:detail='Catalog display limit reached; refine source settings'
     elif source_id is not None:detail='Catalog ready' if catalog_items else 'No games in catalog'
     status.write('complete',detail)

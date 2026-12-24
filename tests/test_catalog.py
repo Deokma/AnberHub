@@ -183,6 +183,32 @@ class SourceCatalogTests(unittest.TestCase):
         self.assertEqual(p.game_url(c,'auto',platform='PC',game='demo'),'https://example.test/windows/demo')
         with self.assertRaisesRegex(p.ProviderError,'Invalid platform map'):
             p.validate({**raw,'platform_map':{'PC':'../bad'}})
+    def test_catalog_failure_reports_http_status_and_preserves_cache(self):
+        import store_install
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);cfg=p.validate(self.config())
+            (app/'sources.json').write_text(json.dumps({'sources':[cfg]}))
+            _,client=self.entries('gb')
+            p.catalog_cached(app,cfg,'gb',client=client)
+            path=app/'catalog-cache/fixture-library-gb.json';before=path.read_bytes()
+            with patch.object(p,'catalog',side_effect=p.ProviderError('HTTP 403 from source')) as fetch:
+                self.assertEqual(store_install.main(['catalog-refresh',str(app),'gb','fixture-library']),0)
+                fetch.assert_called_once()
+            self.assertIn('Catalog fetch failed - HTTP 403 from source',(app/'.store-status').read_text())
+            self.assertEqual(path.read_bytes(),before)
+            self.assertIn('available\tfixture-library\tFixture gb\t0',(app/'.rom-list.tsv').read_text())
+    def test_catalog_error_reason_no_raw_details(self):
+        import socket,ssl
+        cases=[
+            (p.ProviderError('HTTP 404 from source'),'HTTP 404 from source'),
+            (p.ProviderError('Catalog response too large'),'Catalog response too large'),
+            (socket.gaierror(-2,'private.local'),'Source DNS resolution failed'),
+            (ssl.SSLCertVerificationError('private token'),'Source TLS certificate verification failed'),
+            (TimeoutError('https://secret.test/?token=private'),'Source connection timed out'),
+            (p.ProviderError('https://secret.test/?token=private'),'Catalog request or cache operation failed')
+        ]
+        for error,expected in cases:
+            self.assertEqual(p.catalog_error_reason(error),expected)
     def test_selected_catalog_command_cache_and_no_network_on_repeat(self):
         import store_install
         raw=self.config()
