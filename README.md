@@ -2,14 +2,31 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.1.8 preview. Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+**Local 0.2.5 preview (not published). Not an official PortMaster or OldBits product. Tested on PC and ARM64 QEMU; physical handheld verification is pending.**
+
+## New handheld interface (0.2.5 preview)
+
+- Home: choose All games, PortMaster, OldBits, Deokma ports, ROM library or Settings with the D-pad and A. OldBits has separate released, early access and upcoming groups.
+- In the catalogue, up/down selects a game; left/right or LB/RB scrolls by a page. A confirms the visible package action, Y adds your original game files for supported ports. X opens search and filters; B returns to Home.
+- Search: D-pad and A choose characters; Y erases, Start applies. A USB keyboard works too.
+- Settings contains catalogue refresh, help and exit. Existing installation workflows and data are kept.
+- 0.2.4 uses one 640×480 grid with matching panel edges, eight evenly spaced catalogue rows, consistent button heights, centred keyboard keys and measured text wrapping.
+
+### 0.2.5 UI review fixes (local preview; not published)
+
+- The URL editor has five rows with lowercase/uppercase switching on LB (Page Up on USB), all requested URL punctuation, a 512-character maximum, automatic horizontal scrolling, caret and length indicator. Existing URL validation is unchanged: query strings, credentials and fragments still cannot be saved or sent as manual source URLs. The additional keys are input affordances, not relaxed network rules.
+- All games now includes upcoming catalogue entries (not installable). The total equals PortMaster + all OldBits categories + Deokma.
+- ROM library shows the chosen system name in the breadcrumb, icons, singular/plural counts, and the actual backend-owned folder. When no source is configured, A imports JSON directly; otherwise A chooses an authorized source. B returns to the previous level.
+- X opens local ROM filename search; empty search clears the filter. Y removes only the selected exact filename after confirmation. Start refreshes the list. Names wrap or truncate within their allotted pixel width.
+- PortMaster actions say Install port; Deokma ZIP packages say Download ZIP, because they only download an archive; ROMs say Get a ROM or Import source JSON depending on available sources.
+- No changes to providers.py, recipes.py, source persistence, backend limits, updater archive format or external services. Example filenames and temporary folders in screenshots are synthetic test fixtures, not included in the release. Physical muOS/Knulli verification is still pending.
 
 ## What's implemented
 
 - Official PortMaster catalog, public OldBits metadata and Deokma Ports with source filters, ready-to-run filter and keyboard search.
 - Classic Explorer/Aero theme, floating light bands, antialiased DejaVu Sans, animated selection and detail transitions. Asynchronous public WebP/PNG/JPEG artwork loading with a finite on-device cache; OldBits portrait covers, five embedded own-port covers. PortMaster artwork URL map is refreshed when rebuilding the app; game catalog refreshes independently.
 - Deokma port ZIPs: Everlasting Summer from the public source revision bd3ff4b (Knulli-tested; muOS pending) and Sonic DX R12 UI-cache test preview can be downloaded directly into anberhub/downloads for manual installation. Existing known R10/R11 installations (including the original sonicdx-r10-test directory) offer A: UPDATE R12 TEST; the updater verifies a pinned SHA-256, replaces only sonic-dx.aarch64, and preserves sonic-dx.aarch64.before-r12. Saves, disc images, settings and caches are untouched. Do not update during gameplay. R12 corrects two reproduced renderer cache issues; in-game subtitles still require hardware verification. [Corresponding R12 source](https://deokma.github.io/AnberHub/download/ports/sonicdx-muos-r12-ui-cache-source.tar.gz). No game files included. Harry Potter, Graveyard Keeper and Tiny Bunny are listed as porting, no published build yet.
-- Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34), without a Python runtime on the handheld.
+- Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34); the on-device installer and source backend use Python 3.
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
 - Compatible official PortMaster installation: choose A, confirm, download to the existing autoinstall directory, check size and upstream MD5, and invoke the installed official HarbourMaster CLI on that exact ZIP. No custom archive extraction. If the CLI is unavailable or fails, keep the verified ZIP for the normal PortMaster autoinstall workflow; do not report it installed. Existing differing ZIPs are never overwritten. Commercial ports still require the user’s owned game files.
 - HTTPS release manifest, SHA256 validation, staged app updates on launch, retained previous version, and rollback. Only known files of older AnberHub-owned releases are cleaned; saves, ROMs and other ports are untouched.

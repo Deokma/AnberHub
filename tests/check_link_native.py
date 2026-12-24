@@ -73,10 +73,16 @@ def check_ui(previews=None):
 #include <SDL2/SDL.h>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 extern "C" int anberhub_fixture_entry(int,char**);
 int main(int argc,char** argv){
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 9;
     for(const char* k=getenv("FIXTURE_KEYS");*k;++k){SDL_Event ev{};ev.type=SDL_CONTROLLERBUTTONDOWN;
+       if(*k=='Z'||*k=='Q'){
+           std::string value=*k=='Z'?"example.test/"+std::string(600,'x'):"example.test/path?query=1#fragment";
+           for(size_t p=0;p<value.size();p+=30){ev.type=SDL_TEXTINPUT;std::strcpy(ev.text.text,value.substr(p,30).c_str());if(SDL_PushEvent(&ev)!=1)return 10;}
+           continue;
+       }
        if(*k=='T'||*k=='P'||*k=='G'){ev.type=SDL_TEXTINPUT;std::strcpy(ev.text.text,*k=='T'?"example.test/owned.zip":*k=='P'?"demo":"example.test/game");if(SDL_PushEvent(&ev)!=1)return 10;continue;}
        ev.cbutton.button=*k=='Y'?SDL_CONTROLLER_BUTTON_Y:*k=='A'?SDL_CONTROLLER_BUTTON_A:*k=='R'?SDL_CONTROLLER_BUTTON_DPAD_RIGHT:*k=='L'?SDL_CONTROLLER_BUTTON_DPAD_LEFT:*k=='S'?SDL_CONTROLLER_BUTTON_START:*k=='D'?SDL_CONTROLLER_BUTTON_DPAD_DOWN:SDL_CONTROLLER_BUTTON_B;
        if(SDL_PushEvent(&ev)!=1)return 10;}
@@ -117,6 +123,16 @@ int main(int argc,char** argv){
         render('YRRA',images/'link-handheld-replace.bmp');assert read_nonce()==nonce
         render('YRRAB',d/'discard.bmp');assert read_nonce()==nonce
         render('YRRAA',d/'retry.bmp');assert read_nonce()!=nonce
+        # Input accepts all visible characters, but forbidden query/fragment URLs
+        # are not saved. Long URLs are capped at 512, with actual SDL rendering.
+        previous=(d/'custom-sources.tsv').read_bytes()
+        render('YLADDAQS',images/'url-rejected.bmp')
+        assert (d/'custom-sources.tsv').read_bytes()==previous
+        render('YLADDAZ',images/'url-512-editor.bmp')
+        render('YLADDAZS',images/'url-512-saved.bmp')
+        accepted=(d/'custom-sources.tsv').read_text().splitlines()[-1].split('\t')[-1]
+        assert len(accepted)==512 and accepted.startswith('https://example.test/') and accepted.endswith('x')
+
     print('SDL: Y prompt, B cancel, A request, progress, explicit retry of stuck transfer: OK')
 
 if __name__=='__main__':
