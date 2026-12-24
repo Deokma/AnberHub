@@ -477,6 +477,14 @@ SAFE_ERROR_REASONS=frozenset({
     'Invalid headers',
     'Invalid license rule',
     'Invalid platform map',
+    'Invalid catalog',
+    'Catalog fetch failed',
+    'Catalog response too large',
+    'Invalid catalog selection',
+    'Catalog changed; Start Refresh',
+    'Catalog item requires authorized download',
+    'Invalid catalog: no known systems in platform_map',
+    'Conflicting catalog platform aliases',
     'Invalid recipe pattern',
     'Invalid regex pattern',
     'Invalid regex patterns',
@@ -567,10 +575,13 @@ def safe_error_reason(exc):
     return 'Cannot complete. Check port folder and files'
 
 def main(argv):
+    if len(argv)==4 and argv[0] in ('catalog','catalog-refresh','catalog-get'):
+        provider,app,rid,value=argv
+        argv=[provider,app,app,rid,value]
     if len(argv) not in (4,5):return 2
     provider,app,ports,rid=argv[:4];
-    rom_actions=('rom','rom-list','rom-list-refresh','rom-config','rom-delete')
-    if (provider in ('custom','parser','config','rom','rom-config','rom-delete'))!=(len(argv)==5):return 2
+    rom_actions=('rom','rom-list','rom-list-refresh','rom-config','rom-delete','catalog','catalog-refresh','catalog-get')
+    if (provider in ('custom','parser','config','rom','rom-config','rom-delete','catalog','catalog-refresh','catalog-get'))!=(len(argv)==5):return 2
     # ROM operations do not require a Ports directory to exist.
     app=Path(app).absolute() if provider in rom_actions else Path(app).resolve()
     ports=Path(ports).resolve();status=Status(app/'.store-status')

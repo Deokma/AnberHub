@@ -31,10 +31,14 @@ A single provider can cover several built-in ROM system IDs. Example
 }
 ```
 
-- A nonempty `platform_map` takes precedence over `system`. Keys must be in
-  the built-in `device/systems.json`, max 32; values are safe slug strings.
-  With an empty map, a valid single `system` is required. Legacy non-catalog
-  configs retain their previous validation for PC and other URL templates.
+- A nonempty `platform_map` takes precedence over `system`. At most 32 entries
+  are accepted before normalization; values must be safe slug strings.
+  Built-in aliases in `device/systems.json` normalize to canonical IDs.
+  Unknown catalog keys are omitted with one warning per configuration. If all
+  keys are unknown, import fails explicitly; conflicting aliases also fail.
+  With an originally empty map, a valid single `system` is required.
+  Legacy non-catalog configs retain their previous validation and mapping
+  for PC and other URL templates. No system IDs or target paths change.
 - Every page/redirect uses the existing HTTPS allowlist, DNS/TLS pinning, and
   HTTP validation. No scripts, authentication challenges or external files
   are downloaded. Catalog metadata has a ceiling of 20 pages, 500 unique
@@ -46,8 +50,13 @@ A single provider can cover several built-in ROM system IDs. Example
   Opening a system loads fresh cached metadata or fetches missing/expired
   listings through the existing background helper. Start refreshes from the
   first page; errors keep the old valid data. Search includes source titles.
+  Catalog items have title, URL and size (null when the source provides no size).
   Metadata entries are distinct from installed files and cannot be removed
-  with Y. Existing explicit Get a ROM flow stays separate.
+  with Y. Select a catalog provider in Download sources to browse its list; Start
+  refreshes just that provider and B returns. A catalog entry can initiate an
+  authorized download only when the provider declares a license marker verified
+  on the game page, with no AJAX or inline script resolution. All other entries
+  are metadata only. Explicit URL entry remains for non-catalog providers.
 - `anberhub/catalog-cache/<source-id>-<system>.json` contains source,
   system, fetched_at, last_url, items and the config fingerprint. TTL 24h;
   a config change invalidates only its matching entry. Safe directory

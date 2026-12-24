@@ -20,8 +20,8 @@ ROOT_CANDIDATES = (
     "/mnt/sdcard/roms", "/mnt/sdcard/ROMS", "/userdata/roms",
 )
 _FIELDS = {"id", "name", "folder_candidates", "extensions",
-           "archive_extensions", "emulator_hint", "max_size_mb"}
-_REQUIRED = _FIELDS - {"max_size_mb"}
+           "archive_extensions", "emulator_hint", "max_size_mb", "aliases"}
+_REQUIRED = _FIELDS - {"max_size_mb", "aliases"}
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 _EXT = re.compile(r"\.[a-z0-9]{1,12}(?:\.[a-z0-9]{1,12})?\Z")
 _FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}\Z")
@@ -63,6 +63,12 @@ def _validate(row, base=None):
         row = {**base, **row}
     _require(_REQUIRED <= set(row))
     _require(_label(row["name"], 80) and _label(row["emulator_hint"], 120))
+    aliases = row.get("aliases", [])
+    _require(isinstance(aliases, list) and len(aliases) <= 16
+             and all(isinstance(alias, str) and _ID.fullmatch(alias) for alias in aliases)
+             and len(set(aliases)) == len(aliases))
+    if base is not None:
+        _require(aliases == base.get("aliases", []))
     dirs = row["folder_candidates"]
     _require(isinstance(dirs, list) and 1 <= len(dirs) <= 8
              and all(_folder_component(name) for name in dirs)
@@ -135,7 +141,17 @@ def _builtin():
     return rows
 
 
+def _system_aliases(rows):
+    aliases = {}
+    for canonical, row in rows.items():
+        for alias in row.get("aliases", []):
+            _require(alias not in rows and alias not in aliases)
+            aliases[alias] = canonical
+    return aliases
+
+
 SYSTEMS = _builtin()
+SYSTEM_ALIASES = _system_aliases(SYSTEMS)
 
 
 def _absolute(path):

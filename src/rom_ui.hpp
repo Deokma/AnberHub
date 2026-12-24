@@ -17,7 +17,7 @@ namespace rom_ui {
 namespace fs=std::filesystem;
 struct System {std::string id,name,hint;};
 struct Source {std::string id,name,system;std::vector<std::string> scope;bool scoped=false,catalog=false;};
-struct Available {std::string source,title;};
+struct Available {std::string source,title,token;};
 struct Rom {std::string system,name;std::uint64_t size;};
 struct Folder {std::string system,path;bool fallback;};
 struct Snapshot {
@@ -69,7 +69,7 @@ inline std::optional<Snapshot> read(const fs::path& app){
     size_t lines=0;
     while(std::getline(in,line)){
         if(++lines>12000)return {};
-        auto v=fields(line);if(v.size()!=4||!custom_sources::id_ok(v[1]))return {};
+        auto v=fields(line);if((v.size()!=4&&(v.size()!=5||v[0]!="available"))||!custom_sources::id_ok(v[1]))return {};
         if(v[0]=="system"){
             if(!plain_text(v[2],320)||!plain_text(v[3],480,true)||!systems.insert(v[1]).second||systems.size()>64)return {};
             out.systems.push_back({v[1],v[2],v[3]});
@@ -83,7 +83,8 @@ inline std::optional<Snapshot> read(const fs::path& app){
             it->scoped=true;it->catalog=it->catalog||v[3]=="1";it->scope.push_back(v[2]);
         }else if(v[0]=="available"){
             if(!plain_text(v[2],400)||v[3]!=std::to_string(out.available.size())||out.available.size()>=1500)return {};
-            out.available.push_back({v[1],v[2]});
+            if(v.size()==5&&(v[4].size()!=64||v[4].find_first_not_of("0123456789abcdef")!=std::string::npos))return {};
+            out.available.push_back({v[1],v[2],v.size()==5?v[4]:""});
         }else if(v[0]=="path"){
             if(!plain_text(v[2],4096)||!fs::path(v[2]).is_absolute()||(v[3]!="0"&&v[3]!="1")||!folders.insert(v[1]).second)return {};
             out.paths.push_back({v[1],v[2],v[3]=="1"});

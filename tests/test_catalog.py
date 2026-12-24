@@ -91,6 +91,7 @@ class SourceCatalogTests(unittest.TestCase):
             data=p.catalog(c,sid,client)
             self.assertEqual(client.calls,[url]);self.assertEqual(data['system'],sid)
             self.assertEqual(data['items'][0]['title'],'Fixture '+sid)
+            self.assertIsNone(data['items'][0]['size'])
             self.assertTrue(rom_sources._eligible(c,sid))
         self.assertFalse(rom_sources._eligible(c,'gba'))
         with self.assertRaisesRegex(p.ProviderError,'System not supported by source'):p.catalog(c,'gba',FixtureClient({}))
@@ -121,8 +122,98 @@ class SourceCatalogTests(unittest.TestCase):
         self.assertEqual(p.catalog(c,'gb',FixtureClient({url:'<a class="item" href="/title/gb">Fixture</a>'}))['last_url'],url)
         self.assertFalse(p.source_supports(c,'psx'))
         with self.assertRaisesRegex(p.ProviderError,'Invalid catalog'):p.validate(self.config(platform_map={}))
-        with self.assertRaisesRegex(p.ProviderError,'Invalid catalog platform map'):p.validate(self.config(platform_map={'unknown':'valid'}))
+        with self.assertRaisesRegex(p.ProviderError,'Invalid catalog: no known systems in platform_map'):p.validate(self.config(platform_map={'unknown':'valid'}))
         with self.assertRaises(p.ProviderError):p.validate(self.config(platform_map={'gb':'../../invalid'}))
+    def test_unknown_platform_entries_are_filtered_once(self):
+        raw=self.config(platform_map={'gb':'handheld','unknown':'other','unmapped':'other'})
+        with self.assertLogs(p.__name__,level='WARNING') as logs:
+            c=p.parse_configs(json.dumps({'sources':[raw]}).encode())['fixture-library']
+        self.assertEqual(c['platform_map'],{'gb':'handheld'})
+        self.assertEqual(len(logs.output),1)
+        self.assertIn("platform_map: skipped unknown system 'unknown'",logs.output[0])
+        self.assertIn("skipped unknown system 'unmapped'",logs.output[0])
+        self.assertIn('unknown',raw['platform_map'])
+        self.assertFalse(p.source_supports(c,'unknown'))
+        self.assertEqual(p.validate(c),c)
+    def test_all_unknown_platforms_do_not_fall_back_to_system(self):
+        with self.assertLogs(p.__name__,level='WARNING'):
+            with self.assertRaisesRegex(p.ProviderError,'Invalid catalog: no known systems in platform_map'):
+                p.validate(self.config(platform_map={'unknown':'safe'},system='gb'))
+    def test_local_import_persists_only_normalized_platforms(self):
+        import store_install
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d)
+            source=app/'sources.import.json'
+            source.write_text(json.dumps({'sources':[self.config(platform_map={'gb':'handheld','unknown':'other','genesis':'sixteen-bit'})]}))
+            original=source.read_bytes()
+            status=store_install.Status(app/'.store-status')
+            with patch.object(p,'Client',side_effect=AssertionError('unexpected network')):
+                with self.assertLogs(p.__name__,level='WARNING'):
+                    store_install.import_source_config(app,status,'local')
+                stored=json.loads((app/'sources.json').read_text())
+                self.assertEqual(stored['sources'][0]['platform_map'],{'gb':'handheld','megadrive':'sixteen-bit'})
+                self.assertEqual(source.read_bytes(),original)
+                self.assertEqual(p.load_configs(app/'sources.json')['fixture-library']['platform_map'],stored['sources'][0]['platform_map'])
+    def test_local_import_all_unknown_preserves_existing_file(self):
+        import store_install
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d)
+            (app/'sources.import.json').write_text(json.dumps({'sources':[self.config(platform_map={'unknown':'other'})]}))
+            status=store_install.Status(app/'.store-status')
+            with self.assertLogs(p.__name__,level='WARNING'):
+                with self.assertRaisesRegex(p.ProviderError,'Invalid catalog: no known systems in platform_map') as error:
+                    store_install.import_source_config(app,status,'local')
+            self.assertFalse((app/'sources.json').exists())
+            self.assertEqual(store_install.safe_error_reason(error.exception),'Invalid catalog: no known systems in platform_map')
+    def test_platform_aliases_normalize_and_conflicts_fail(self):
+        c=p.validate(self.config(platform_map={'genesis':'sixteen-bit','super-nintendo':'sfc','ps1':'disc','game-boy':'handheld'}))
+        self.assertEqual(c['platform_map'],{'megadrive':'sixteen-bit','snes':'sfc','psx':'disc','gb':'handheld'})
+        self.assertTrue(p.source_supports(c,'megadrive'))
+        self.assertFalse(p.source_supports(c,'genesis'))
+        self.assertEqual(p.validate(c),c)
+        self.assertEqual(p.validate(self.config(platform_map={'genesis':'same','megadrive':'same'}))['platform_map'],{'megadrive':'same'})
+        with self.assertRaisesRegex(p.ProviderError,'Conflicting catalog platform aliases'):
+            p.validate(self.config(platform_map={'genesis':'one','megadrive':'two'}))
+    def test_legacy_template_map_is_not_normalized(self):
+        raw=self.config(platform_map={'PC':'windows','genesis':'legacy'})
+        raw.pop('catalog')
+        raw['game_url_template']='{base_url}/{platform}/{game}'
+        c=p.validate(raw)
+        self.assertEqual(c['platform_map'],raw['platform_map'])
+        self.assertEqual(p.game_url(c,'auto',platform='PC',game='demo'),'https://example.test/windows/demo')
+        with self.assertRaisesRegex(p.ProviderError,'Invalid platform map'):
+            p.validate({**raw,'platform_map':{'PC':'../bad'}})
+    def test_selected_catalog_command_cache_and_no_network_on_repeat(self):
+        import store_install
+        raw=self.config()
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);(app/'sources.json').write_text(json.dumps({'sources':[raw]}))
+            url,client=self.entries('gb')
+            with patch.object(p,'Client',return_value=client):
+                self.assertEqual(store_install.main(['catalog',str(app),'gb','fixture-library']),0)
+            self.assertEqual(client.calls,[url])
+            self.assertTrue((app/'catalog-cache/fixture-library-gb.json').is_file())
+            with patch.object(p,'Client',side_effect=AssertionError('unexpected network')):
+                self.assertEqual(store_install.main(['catalog',str(app),'gb','fixture-library']),0)
+            self.assertIn('available\tfixture-library\tFixture gb\t0',(app/'.rom-list.tsv').read_text())
+    def test_catalog_get_only_for_license_checked_non_ajax_source(self):
+        import store_install
+        rule={'css':'meta[name="license"]','attr':'content','values':['CC0']}
+        c=p.validate(self.config(required_license=rule))
+        url,_=self.entries('gb')
+        body='<meta name="license" content="CC0"><a class="item" href="/title/gb">Fixture gb</a>'
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);(app/'sources.json').write_text(json.dumps({'sources':[c]}))
+            data=p.catalog_cached(app,c,'gb',client=FixtureClient({url:body}))
+            token=rom_sources.catalog_item_token(c,'gb',data['items'][0])
+            self.assertTrue(rom_sources.catalog_downloadable(c,rom_sources.selected_system(app,'gb'),data['items'][0]))
+            with patch.object(rom_sources,'download') as get:
+                self.assertEqual(store_install.main(['catalog-get',str(app),'gb','fixture-library|'+token]),0)
+                self.assertEqual(get.call_args.args[3],'parser:fixture-library|https://example.test/title/gb')
+            with patch.object(rom_sources,'download',side_effect=AssertionError('unexpected download')):
+                self.assertEqual(store_install.main(['catalog-get',str(app),'gb','fixture-library|'+'0'*64]),1)
+                self.assertFalse(rom_sources.catalog_downloadable({**c,'required_license':None},rom_sources.selected_system(app,'gb'),data['items'][0]))
+                self.assertFalse(rom_sources.catalog_downloadable({**c,'ajax_steps':[{}]},rom_sources.selected_system(app,'gb'),data['items'][0]))
     def test_pagination_urls_and_limits(self):
         c=p.validate(self.config())
         url,_=self.entries('gb');nexturl=url+'?page=2'

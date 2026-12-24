@@ -47,7 +47,10 @@
         ".rar"
       ],
       "emulator_hint": "Snes9x",
-      "max_size_mb": 64
+      "max_size_mb": 64,
+      "aliases": [
+        "super-nintendo"
+      ]
     },
     {
       "id": "gb",
@@ -67,7 +70,10 @@
         ".rar"
       ],
       "emulator_hint": "Gambatte",
-      "max_size_mb": 32
+      "max_size_mb": 32,
+      "aliases": [
+        "game-boy"
+      ]
     },
     {
       "id": "gbc",
@@ -131,7 +137,10 @@
         ".rar"
       ],
       "emulator_hint": "Genesis Plus GX",
-      "max_size_mb": 128
+      "max_size_mb": 128,
+      "aliases": [
+        "genesis"
+      ]
     },
     {
       "id": "segacd",
@@ -207,7 +216,10 @@
         ".rar"
       ],
       "emulator_hint": "PCSX ReARMed",
-      "max_size_mb": 1024
+      "max_size_mb": 1024,
+      "aliases": [
+        "ps1"
+      ]
     },
     {
       "id": "nds",

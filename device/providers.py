@@ -1,7 +1,7 @@
 """Declarative HTTP sources; no site-specific implementation, no JS evaluation.
 Only explicit allowed HTTPS origins; parser config is local and never executed.
 """
-import contextlib, hashlib, html, http.client, ipaddress, itertools, json, os, re, signal, socket, ssl, stat, time, uuid
+import contextlib, hashlib, html, http.client, ipaddress, itertools, json, logging, os, re, signal, socket, ssl, stat, time, uuid
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit, quote
@@ -435,12 +435,34 @@ def _catalog_pattern(pattern):
     try:return re.compile(pattern)
     except re.error:raise ProviderError('Invalid catalog')
 
+def _normalize_catalog_platform_map(mapping):
+    from systems import SYSTEMS, SYSTEM_ALIASES
+    normalized={}
+    skipped=[]
+    for key,slug in mapping.items():
+        canonical=key if key in SYSTEMS else SYSTEM_ALIASES.get(key)
+        if canonical is None:
+            skipped.append(key)
+            continue
+        require(canonical not in normalized or normalized[canonical]==slug,
+                'Conflicting catalog platform aliases')
+        normalized[canonical]=slug
+    if skipped:
+        logging.getLogger(__name__).warning(
+            'platform_map: %s', '; '.join(f"skipped unknown system {key!r}" for key in skipped))
+    require(bool(normalized),'Invalid catalog: no known systems in platform_map')
+    return normalized
+
+
 def _validate_catalog(c):
     from systems import SYSTEMS
     rule=c['catalog'];mapping=c.get('platform_map',{})
     require(isinstance(rule,dict) and set(rule)<=_CATALOG_FIELDS,'Invalid catalog')
-    require(bool(mapping) or c.get('system') in SYSTEMS,'Invalid catalog')
-    require(all(key in SYSTEMS for key in mapping),'Invalid catalog platform map')
+    if mapping:
+        mapping=_normalize_catalog_platform_map(mapping)
+        c['platform_map']=mapping
+    else:
+        require(c.get('system') in SYSTEMS,'Invalid catalog')
     rule=dict(rule)
     for key,default,maximum in [('max_pages',5,20),('max_items',100,500),('timeout',20,60)]:
         rule.setdefault(key,default)
@@ -464,7 +486,7 @@ def _catalog_item(c,url,title):
     title=' '.join(html.unescape(title).split())
     require(label_text(title,200) and len(title.encode('utf-8'))<=400 and
             all(ord(ch) not in range(127,160) and ch not in '\u2028\u2029' for ch in title),'Invalid catalog item')
-    return {'url':url,'title':title}
+    return {'url':url,'title':title,'size':None}
 
 def catalog(c,system,client=None,progress=lambda _:None):
     require('catalog' in c,'Invalid catalog')
@@ -488,7 +510,7 @@ def catalog(c,system,client=None,progress=lambda _:None):
                 exact_url(final,c)
                 require('text/html' in response.getheader('Content-Type','').lower() or
                         'application/xhtml' in response.getheader('Content-Type','').lower(),'Expected HTML or archive URL')
-                raw=response.read(MAX_PAGE+1);require(len(raw)<=MAX_PAGE,'Source page too large')
+                raw=response.read(MAX_PAGE+1);require(len(raw)<=MAX_PAGE,'Catalog response too large')
         finally:
             signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,alarm)
         body=raw.decode('utf-8','replace')
@@ -543,7 +565,13 @@ def read_catalog_cache(app,c,system,now=None):
         t=data.get('fetched_at');require(type(t) is int and 0<=t<=(time.time() if now is None else now),'Invalid catalog cache')
         last=data['last_url'];exact_url(last,c);require(not parts(last).query,'Invalid catalog cache')
         items=data['items'];require(isinstance(items,list) and len(items)<=c['catalog']['max_items'],'Invalid catalog cache')
-        require(all(isinstance(i,dict) and set(i)=={'url','title'} and _catalog_item(c,i['url'],i['title'])==i for i in items),'Invalid catalog cache')
+        normalized=[]
+        for i in items:
+            require(isinstance(i,dict) and set(i) in ({'url','title'},{'url','title','size'}) and i.get('size') is None,'Invalid catalog cache')
+            item=_catalog_item(c,i['url'],i['title'])
+            require(item=={**i,'size':None},'Invalid catalog cache')
+            normalized.append(item)
+        data['items']=normalized
         return data
     except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):return None
 

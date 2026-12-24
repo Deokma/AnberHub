@@ -414,6 +414,36 @@ class RomSourcesTests(unittest.TestCase):
         self.assertNotEqual(s.main(self.args('rom-delete', 'gba', '../fixture.sav')), 0)
         self.assertEqual(self.save.read_bytes(), b'preserve')
 
+    def test_catalog_selection_installs_synthetic_license_checked_file(self):
+        import rom_sources
+        license_url='https://creativecommons.org/publicdomain/zero/1.0/'
+        mark=('<a rel="license" href="'+license_url+'">CC0</a>').encode()
+        list_url='https://example.test/library/gba/'
+        game='https://example.test/title/demo'
+        file='https://cdn.example.test/synthetic.gba'
+        cfg={**BASE,'platform_map':{'gba':'gba'},
+             'required_license':{'css':'a[rel="license"]','attr':'href','values':[license_url]},
+             'archive_selectors':[{'css':'a.download','attr':'href'}],
+             'catalog':{'list_url':'{base_url}/library/{system_slug}/',
+                        'item_regex':r'<a class="item" href="([^"]+)">([^<]+)</a>',
+                        'item_url_group':1,'item_title_group':2,'max_pages':1}}
+        self.write_config(cfg)
+        validated=p.validate(cfg)
+        client=FakeClient(validated,{
+            list_url:(mark+b'<a class="item" href="/title/demo">Synthetic demo</a>','text/html'),
+            game:(mark+('<a class="download" href="'+file+'">Download</a>').encode(),'text/html'),
+            file:(FIXTURE,'application/octet-stream')})
+        with patch.object(p,'Client',return_value=client):
+            self.assertEqual(s.main(self.args('catalog','gba','fixture')),0)
+            cached=p.read_catalog_cache(self.app,validated,'gba')
+            token=rom_sources.catalog_item_token(validated,'gba',cached['items'][0])
+            self.assertIn(token,(self.app/'.rom-list.tsv').read_text())
+            self.assertEqual(s.main(self.args('catalog-get','gba','fixture|'+token)),0)
+        self.assertEqual(client.calls,[list_url,game,file])
+        self.assertEqual(client.posts,[])
+        self.assertEqual((self.target()/'synthetic.gba').read_bytes(),FIXTURE)
+        self.assertEqual(self.save.read_bytes(),b'preserve')
+
     def test_ajax_archive_chain_real_resolver_with_fake_transport(self):
         start = 'https://example.test/library/item'
         final = 'https://cdn.example.test/fixture.zip?signature=synthetic'

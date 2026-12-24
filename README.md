@@ -2,7 +2,7 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.2.11 ARM64 preview. Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
+**0.2.12 ARM64 preview. Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
 
 ## Source catalogs (0.2.9 preview)
 

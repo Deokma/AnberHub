@@ -47,8 +47,14 @@ int main(int argc,char** argv){
         ok=ok&&key(A)&&key(D)&&key(A)&&text("example.test/authorized.zip")&&key(S)&&key(B);pause(150);
         ok=ok&&count("rom|nes|parser:demo|https://example.test/authorized.zip")==0&&key(S)&&key(A)
              &&wait("rom|nes|parser:demo|https://example.test/authorized.zip",1)&&wait("rom-list|nes|",3);
-        // Import default local JSON path and check post-operation re-list.
-        ok=ok&&key(A)&&key(A)&&key(S)&&wait("rom-config|nes|local",1)&&wait("rom-list|nes|",4);
+        // Open a catalog provider; the A action fetches its own metadata.
+        ok=ok&&key(A)&&key(D)&&key(D)&&key(A)&&wait("catalog|nes|catalog-demo",1)
+             &&key(S)&&wait("catalog-refresh|nes|catalog-demo",1);
+        // Selecting an authorized fixture goes to confirmation, never URL entry.
+        ok=ok&&key(A)&&key(B);pause(100);
+        ok=ok&&count("catalog-get|nes|catalog-demo|"+std::string(64,'a'))==0
+             &&key(A)&&key(A)&&wait("catalog-get|nes|catalog-demo|"+std::string(64,'a'),1)&&wait("rom-list|nes|",4);
+        ok=ok&&key(B)&&wait("rom-list|nes|",5)&&key(U)&&key(U)&&key(A)&&key(S)&&wait("rom-config|nes|local",1)&&wait("rom-list|nes|",6);
         // B returns source list -> files -> platforms; GBA has zero eligible sources.
         ok=ok&&key(B)&&key(B)&&wait("rom-list|all|",2)&&key(D)&&key(A)&&wait("rom-list|gba|",1);
         // A opens the import form directly; cancel does not invoke manager.
@@ -68,19 +74,21 @@ app=Path(app)
 assert system in ('all','nes','gba'),system
 arg=extra[0] if extra else ''
 log=Path(os.environ['ROM_FIXTURE_LOG'])
-if cmd in ('rom-list','rom-list-refresh'):
-    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tgba\tGame Boy Advance\tmGBA','source\tdemo\tSynthetic authorized files\tnes','scope\tdemo\tnes\t1']
+if cmd in ('rom-list','rom-list-refresh','catalog','catalog-refresh'):
+    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tgba\tGame Boy Advance\tmGBA','source\tdemo\tSynthetic authorized files\tnes','scope\tdemo\tnes\t0','source\tcatalog-demo\tSynthetic open games\tnes','scope\tcatalog-demo\tnes\t1']
     if system=='nes':
         rows.append('path\tnes\t'+str(app/'roms/nes')+'\t1')
         if not (app/'deleted.fixture').exists():rows.extend(['rom\tnes\tDifferent.nes\t222','rom\tnes\tDemo.nes\t123'])
         elif (app/'installed.fixture').exists():rows.append('rom\tnes\tAuthorized.nes\t456')
-        rows.append('available\tdemo\tSynthetic catalog title\t0')
+        rows.append('available\tcatalog-demo\tSynthetic catalog title\t0\t'+'a'*64)
     elif system=='gba':rows.append('path\tgba\t'+str(app/'roms/gba')+'\t1')
     (app/'.rom-list.tsv').write_text('\n'.join(rows)+'\n')
 elif cmd=='rom-delete':
     assert arg=='Demo.nes';(app/'deleted.fixture').touch()
 elif cmd=='rom':
     assert arg=='parser:demo|https://example.test/authorized.zip';(app/'installed.fixture').touch()
+elif cmd=='catalog-get':
+    assert arg=='catalog-demo|'+'a'*64
 elif cmd=='rom-config':
     assert arg=='local';(app/('imported-gba.fixture' if system=='gba' else 'imported.fixture')).touch()
 else: raise AssertionError(cmd)

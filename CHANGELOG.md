@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.12 — ROM catalog browser and platform validation
+
+- Selecting a catalog source opens its own results instead of the URL keyboard. Start refreshes only that provider; back returns to Download sources.
+- Metadata-only entries remain browseable. Licensed GET-only game pages can be selected without entering URLs, with explicit confirmation and a cache-bound selection ID.
+- Expose catalog errors and retain previous valid cache. Offline backend and SDL navigation coverage.
+
+- Normalize built-in catalog system aliases and log skipped unknown system IDs once per configuration. Reject maps with no recognized platforms and conflicting aliases. Preserve legacy non-catalog validation.
+- Add offline synthetic import, normalization, error and legacy compatibility tests.
+
 ## 0.2.11 — BusyBox compatibility hotfix
 
 - Verify the compressed release size and SHA-256, decompress with gzip into a bounded temporary tar file, then list/extract through plain tar. Supports muOS BusyBox builds without tar -z.

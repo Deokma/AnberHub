@@ -1,5 +1,6 @@
 """Neutral, opt-in ROM source management for authorized files only."""
 import os
+import hashlib
 import http.client
 import time
 import re
@@ -63,8 +64,21 @@ def accepts_url(url,system):
         return False
 
 
-def write_list(app,system_id,status,refresh=False):
-    status.write('checking','Reading ROM platforms')
+def catalog_item_token(config,system,item):
+    # Not an authorization token: bind the UI selection to validated cache metadata.
+    return hashlib.sha256((providers._catalog_fingerprint(config)+'\0'+system+'\0'+item['url']+'\0'+item['title']).encode()).hexdigest()
+
+
+def catalog_downloadable(config,system,item):
+    # Metadata browsing is independent of permission to download. The catalog
+    # shortcut requires a license marker on the game page, with no AJAX steps
+    # or inline-script link extraction. Direct files remain in the explicit flow.
+    return bool(config.get('required_license') and not config.get('ajax_steps')
+                and not config.get('inline_patterns') and not accepts_url(item['url'],system))
+
+
+def write_list(app,system_id,status,refresh=False,source_id=None):
+    status.write('checking','Loading catalog...' if source_id is not None else 'Reading ROM platforms')
     registry=systems.load_systems(app)
     if system_id!='all' and system_id not in registry:
         raise ValueError('Unknown system')
@@ -85,6 +99,9 @@ def write_list(app,system_id,status,refresh=False):
         add('system',sid,system['name'],system['emulator_hint'])
     configs=_configs(app)
     eligible={cid:c for cid,c in configs.items() if system_id=='all' or _eligible(c,system_id)}
+    if source_id is not None:
+        if system_id=='all' or source_id not in eligible or 'catalog' not in eligible[source_id]:
+            raise ValueError('Invalid catalog')
     for cid,config in eligible.items():
         mapping=config.get('platform_map',{})
         scoped=[sid for sid in registry if _eligible(config,sid)]
@@ -105,7 +122,7 @@ def write_list(app,system_id,status,refresh=False):
     if system_id!='all':
         deadline=time.monotonic()+120
         for cid,config in eligible.items():
-            if 'catalog' not in config:continue
+            if 'catalog' not in config or (source_id is not None and cid!=source_id):continue
             data=providers.read_catalog_cache(app,config,system_id)
             stale=data is None or time.time()-data['fetched_at']>=providers.CATALOG_TTL
             if (refresh or stale) and time.monotonic()<deadline:
@@ -119,7 +136,11 @@ def write_list(app,system_id,status,refresh=False):
             for item in data['items']:
                 if catalog_items>=1500 or used+len(item['title'].encode('utf-8'))+128>MAX_LIST_BYTES:
                     truncated=True;break
-                add('available',cid,item['title'],str(catalog_items))
+                token=catalog_item_token(config,system_id,item) if time.time()-data['fetched_at']<providers.CATALOG_TTL else ''
+                if catalog_downloadable(config,registry[system_id],item) and token:
+                    add('available',cid,item['title'],str(catalog_items),token)
+                else:
+                    add('available',cid,item['title'],str(catalog_items))
                 catalog_items+=1
     destination=app/LIST_FILE
     if destination.is_symlink():
@@ -138,8 +159,9 @@ def write_list(app,system_id,status,refresh=False):
         if os.path.exists(tmp):
             os.unlink(tmp)
     detail='ROM platforms ready'
-    if catalog_errors:detail='Some source catalogs unavailable; previous cache kept'
+    if catalog_errors:detail='Catalog fetch failed; previous cache kept' if source_id else 'Some source catalogs unavailable; previous cache kept'
     elif truncated:detail='Catalog display limit reached; refine source settings'
+    elif source_id is not None:detail='Catalog ready' if catalog_items else 'No games in catalog'
     status.write('complete',detail)
 
 
@@ -182,9 +204,30 @@ def download(app,system_id,status,spec,stream):
     return source_bridge.run(approved,install)
 
 
+def download_catalog_item(app,system_id,status,spec,stream):
+    match=re.fullmatch(r'([a-z0-9][a-z0-9_-]{0,39})\|([a-f0-9]{64})',spec or '')
+    if not match:raise ValueError('Invalid catalog selection')
+    cid,token=match.groups()
+    system=selected_system(app,system_id)
+    config=_configs(app,required=True).get(cid)
+    if not config or 'catalog' not in config or not _eligible(config,system_id):
+        raise ValueError('Invalid catalog selection')
+    data=providers.read_catalog_cache(app,config,system_id)
+    if not data or time.time()-data['fetched_at']>=providers.CATALOG_TTL:
+        raise ValueError('Catalog changed; Start Refresh')
+    item=next((i for i in data['items'] if catalog_item_token(config,system_id,i)==token),None)
+    if not item or not catalog_downloadable(config,system,item):
+        raise ValueError('Catalog item requires authorized download')
+    return download(app,system_id,status,'parser:'+cid+'|'+item['url'],stream)
+
+
 def dispatch(action,app,system_id,status,value=None,*,stream,import_config):
     if action in ('rom-list','rom-list-refresh'):
         return write_list(app,system_id,status,refresh=action=='rom-list-refresh')
+    if action in ('catalog','catalog-refresh'):
+        return write_list(app,system_id,status,refresh=action=='catalog-refresh',source_id=value)
+    if action=='catalog-get':
+        return download_catalog_item(app,system_id,status,value,stream)
     if action=='rom-config':
         if system_id!='all':
             selected_system(app,system_id)
