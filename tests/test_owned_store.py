@@ -4,6 +4,8 @@ from unittest.mock import patch
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'device'))
 import store_install as s
+sys.path.insert(0,str(ROOT/"tools"))
+import package as pack
 class OwnedStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
@@ -89,10 +91,19 @@ d=pathlib.Path(a[a.index('-dir')+1]);(d/'Data.rsdk').write_bytes(b'synthetic aut
         with patch.object(s,'ensure_steam',side_effect=AssertionError('should not download')):
             self.assertEqual(s.main(['steam',str(self.app),str(self.ports),self.recipe.catalog_id]),1)
     def test_packaged_manager(self):
-        archive=ROOT/'build/local-release-0.2.2/anberhub-0.2.2.tar.gz'
-        self.assertTrue(archive.is_file())
+        # Build a fresh archive with the actual production manager and serializer.
+        # The binary member is a non-executable test fixture; real releases still
+        # require an AArch64 ELF in package.main(). No prebuilt/local archive needed.
+        archive=self.root/'manager-test.tar.gz'
+        pack.write_update_archive(archive,{'anberhub':b'test fixture only',
+            'catalog.tsv':b'ANBERHUB\t1\n','manage.sh':pack.build_manager()})
         with tarfile.open(archive) as a:
-            self.assertEqual(sorted(a.getnames()),['anberhub','catalog.tsv','manage.sh']);manager=self.root/'manage.sh';manager.write_bytes(a.extractfile('manage.sh').read())
+            self.assertEqual(sorted(a.getnames()),['anberhub','catalog.tsv','manage.sh'])
+            self.assertEqual(a.getmember('manage.sh').mode,0o755)
+            embedded=a.extractfile('manage.sh').read()
+            self.assertIn(b'ANBERHUB_OWNED_STORE',embedded)
+            self.assertNotIn(b'# EMBED_STORE_BACKEND',embedded)
+            manager=self.root/'manage.sh';manager.write_bytes(embedded)
         subprocess.run(['sh','-n',manager],check=True)
         subprocess.run(['sh',manager,'store','local',self.app,self.ports,self.recipe.catalog_id],check=True,timeout=15)
         self.assertEqual((self.dest/'Data.rsdk').read_bytes(),b'fixture only')
