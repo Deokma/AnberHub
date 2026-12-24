@@ -2,7 +2,11 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**Local 0.2.8 update-confirmation preview (not published). Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
+**Local 0.2.9 source-catalog preview (not published). Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
+
+## Source catalogs (0.2.9 preview)
+
+One authorized JSON source can now map multiple ROM platforms using the existing `platform_map`. ROMs loads a 24h per-source/platform metadata cache, lists available titles separately from installed files, and refreshes with Start. See [source catalog configuration and limits](docs/SOURCE_CATALOG.md). No source or archive is automatically installed.
 
 ## Confirm updates (0.2.8 preview)
 

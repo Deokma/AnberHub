@@ -318,13 +318,14 @@ int main(int argc,char**argv){
     // inferred from the PortMaster catalogue, and no emulator is started here.
     std::optional<rom_ui::Snapshot> romSnapshot;
     std::string romSystem,romSourceId,romEditValue,romDeleteName,romMessage,romPending,romAction;
-    int romStage=0,romRow=0,romSystemRow=0,romKey=0;bool romImport=false,romUpper=false,romSearch=false;int romReturnStage=2,romSearchKey=0;
-    std::string romQuery,romSearchDraft;std::vector<rom_ui::Rom> romFiles;
-    auto filterRomFiles=[&](){romFiles.clear();if(romSnapshot){const auto& files=romSnapshot->files(romSystem);const auto q=ui_ux::searchFold(romQuery);for(const auto& f:files)if(q.empty()||ui_ux::searchFold(f.name).find(q)!=std::string::npos)romFiles.push_back(f);}};
+    int romStage=0,romRow=0,romSystemRow=0,romKey=0;bool romImport=false,romUpper=false,romSearch=false,romRefresh=false;int romReturnStage=2,romSearchKey=0;
+    std::string romQuery,romSearchDraft;std::vector<rom_ui::Rom> romFiles;std::vector<rom_ui::Available> romAvailable;
+    auto filterRomFiles=[&](){romFiles.clear();romAvailable.clear();if(romSnapshot){const auto& files=romSnapshot->files(romSystem);const auto q=ui_ux::searchFold(romQuery);for(const auto& f:files)if(q.empty()||ui_ux::searchFold(f.name).find(q)!=std::string::npos)romFiles.push_back(f);for(const auto& a:romSnapshot->available)if(q.empty()||ui_ux::searchFold(a.title).find(q)!=std::string::npos)romAvailable.push_back(a);}};
+    auto romHasCatalog=[&](){if(!romSnapshot)return false;auto items=romSnapshot->eligible(romSystem);return std::any_of(items.begin(),items.end(),[](const auto& e){return e.catalog;});};
     const auto romPorts=autoinstall.empty()?linkDir:autoinstall.parent_path();
     const auto& romKeys=urlKeys;
     auto romEnter=[&](){
-        romStage=0;romRow=0;romSystemRow=0;romSystem.clear();romMessage.clear();romSnapshot.reset();romQuery.clear();romSearch=false;romFiles.clear();
+        romStage=0;romRow=0;romSystemRow=0;romSystem.clear();romMessage.clear();romSnapshot.reset();romQuery.clear();romSearch=false;romRefresh=false;romFiles.clear();romAvailable.clear();
         if(screenshot.empty())romPending="all";
         else {
             romSnapshot=rom_ui::read(linkDir);
@@ -334,14 +335,14 @@ int main(int argc,char**argv){
         }
     };
     auto romLeave=[&](int section){
-        romPending.clear();romStage=0;romMessage.clear();romEditValue.clear();romSnapshot.reset();romQuery.clear();romSearch=false;romFiles.clear();
+        romPending.clear();romStage=0;romMessage.clear();romEditValue.clear();romSnapshot.reset();romQuery.clear();romSearch=false;romRefresh=false;romFiles.clear();romAvailable.clear();
         source=section;ready=false;filter();home=true;homePage=0;homeRow=style.index(4);
     };
     auto startRom=[&](const std::string& command,const std::string& system,const std::string& argument=std::string{}){
         if(job>0||!fs::is_regular_file(manager)){romMessage="ROM helper is not available";return false;}
         {std::error_code ec;if(fs::is_regular_file(storeFile,ec)&&!fs::is_symlink(storeFile,ec))fs::remove(storeFile,ec);}
         std::vector<std::string> args{"/bin/sh",manager.string(),"store",command,linkDir.string(),romPorts.string(),system};
-        if(command!="rom-list")args.push_back(argument);
+        if(command!="rom-list"&&command!="rom-list-refresh")args.push_back(argument);
         if(command=="rom")history.start("rom:"+system,"ROM library / "+system,"rom");
         job=spawn(args);if(job<=0){romMessage="Cannot start ROM helper";if(history.active())history.finish("error",romMessage);return false;}
         mode=6;romAction=command;return true;
@@ -349,7 +350,7 @@ int main(int argc,char**argv){
     auto romCount=[&](){
         if(!romSnapshot)return 0;
         if(romStage==0)return int(romSnapshot->systems.size());
-        if(romStage==1)return 1+int(romFiles.size());
+        if(romStage==1)return 1+int(romFiles.size())+(romHasCatalog()?1+int(romAvailable.size()):0);
         if(romStage==2)return 1+int(romSnapshot->eligible(romSystem).size());
         return 0;
     };
@@ -405,7 +406,7 @@ int main(int argc,char**argv){
             return;
         }
         if(romStage==0&&(action==4||action==9))return;
-        if(action==7){romPending=romStage==0?"all":romSystem;return;}
+        if(action==7){romRefresh=romStage!=0;romPending=romStage==0?"all":romSystem;return;}
         if(action==0)romMove(-1);if(action==1)romMove(1);if(action==2)romMove(-layout::rows);if(action==3)romMove(layout::rows);
         if(!romSnapshot)return;
         if(romStage==0&&action==5&&romRow<int(romSnapshot->systems.size())){
@@ -661,9 +662,9 @@ int main(int argc,char**argv){
                 history.finish(finalState,finalDetail);
             }
             if(mode==6){
-            if(romAction=="rom-list"){
+            if(romAction=="rom-list"||romAction=="rom-list-refresh"){
                 auto snapshot=ok?rom_ui::read(linkDir):std::optional<rom_ui::Snapshot>{};
-                if(snapshot&&(romStage==0||(snapshot->system(romSystem)&&snapshot->folder(romSystem))))romSnapshot=std::move(snapshot);
+                if(snapshot&&(romStage==0||(snapshot->system(romSystem)&&snapshot->folder(romSystem)))){romSnapshot=std::move(snapshot);auto st=owned_store::read(storeFile);if(st&&st->detail!="ROM platforms ready")romMessage=st->detail;else if(romAction=="rom-list-refresh")romMessage="Source catalogs refreshed";}
                 else {romSnapshot.reset();auto st=owned_store::read(storeFile);romMessage=st&&st->mode=="error"?st->detail:"ROM list unavailable; Start retries";}
                 filterRomFiles();romRow=std::clamp(romRow,0,std::max(0,romCount()-1));
             }else{
@@ -689,7 +690,7 @@ int main(int argc,char**argv){
         }else notice="Operation cancelled or interrupted";mode=0;}}
         if(!home&&source==6&&job==0&&!romPending.empty()){
             auto requestedList=std::move(romPending);romPending.clear();
-            if(startRom("rom-list",requestedList))romAction="rom-list";
+            bool refreshRequested=romRefresh;romRefresh=false;startRom(refreshRequested?"rom-list-refresh":"rom-list",requestedList);
         }
         if(libraryScan.valid()&&libraryScan.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){try{localGames=libraryScan.get();libraryRow=std::clamp(libraryRow,0,std::max(0,int(localGames.size())-1));}catch(...){libraryNotice="Could not scan the library";}}
         if(history.active()&&job){
@@ -894,18 +895,28 @@ int main(int argc,char**argv){
                 bool sources=romStage==2||romStage==3||romStage==4;
                 const auto& files=romFiles;
                 auto providers=romSnapshot?romSnapshot->eligible(romSystem):std::vector<rom_ui::Source>{};
-                int count=1+int(sources?providers.size():files.size()),first=std::max(0,romRow-(layout::rows-1));
+                const bool showAvailable=romHasCatalog()&&!sources;
+                const int catalogHeader=1+int(files.size());
+                int count=1+int(sources?providers.size():files.size())+(showAvailable?1+int(romAvailable.size()):0),first=std::max(0,romRow-(layout::rows-1));
                 for(int i=0;i<layout::rows&&first+i<count;i++){
                     int row=first+i,y=layout::rowY+i*layout::rowH;
                     if(row==romRow)aero::explorerSelection(r,layout::rowX,y,layout::rowW,layout::rowH,1.f);
-                    std::string name=row==0?(sources?"+ Import JSON source":providers.empty()?"+ Import source JSON":"+ Get a ROM"):sources?providers[row-1].name:rom_ui::filename_label(files[row-1].name);
-                    std::string subtitle=row==0?(sources||providers.empty()?"From your local file or HTTPS":"Choose an authorized source"):sources?providers[row-1].id:rom_ui::size_text(files[row-1].size);
+                    std::string name,subtitle;
+                    if(row==0){name=sources?"+ Import JSON source":providers.empty()?"+ Import source JSON":"+ Get a ROM";subtitle=sources||providers.empty()?"From your local file or HTTPS":"Choose an authorized source";}
+                    else if(sources){name=providers[row-1].name;subtitle=providers[row-1].catalog?"Catalog / "+providers[row-1].id:providers[row-1].id;}
+                    else if(row<catalogHeader){name=rom_ui::filename_label(files[row-1].name);subtitle=rom_ui::size_text(files[row-1].size);}
+                    else if(row==catalogHeader){name="Available from sources";subtitle=ui_ux::count(romAvailable.size(),"entry","entries");}
+                    else {const auto& a=romAvailable[row-catalogHeader-1];name=a.title;auto src=std::find_if(providers.begin(),providers.end(),[&](const auto& p){return p.id==a.source;});subtitle=src==providers.end()?a.source:src->name;}
                     listRow(r,y,name,subtitle,row==romRow);
                 }
                 std::string title=sys?sys->name:romSystem;paragraph(r,360,100,188,2,ink,title,2,22);
                 aero::glass(r,564,96,48,48,true);homeIcon(r,564,96,4);
                 if(!sources&&romRow>0&&romRow<=int(files.size())){const auto& f=files[romRow-1];fit(r,360,164,"Selected file",1,linkBlue,252);paragraph(r,360,188,252,1,ink,rom_ui::filename_label(f.name),6,18);label(r,360,310,rom_ui::size_text(f.size),1,quiet);}
-                else{
+                else if(showAvailable&&romRow>=catalogHeader){
+                    fit(r,360,164,"AVAILABLE FROM SOURCES",1,linkBlue,252);
+                    if(romRow==catalogHeader){paragraph(r,360,189,252,1,quiet,romAvailable.empty()?"No entries cached. Start refreshes sources.":"Choose a title to view its source.",4,18);}
+                    else {const auto& a=romAvailable[romRow-catalogHeader-1];paragraph(r,360,188,252,1,ink,a.title,5,18);paragraph(r,360,290,252,1,quiet,"Source: "+a.source,2,18);}
+                }else{
                 if(romSnapshot&&romSnapshot->folder(romSystem)){
                     const auto* folder=romSnapshot->folder(romSystem);
                     fit(r,360,164,folder->fallback?"FALLBACK FOLDER (app only)":"ROM FOLDER",1,linkBlue,252);paragraph(r,360,188,252,1,quiet,folder->path,4,18);
@@ -916,18 +927,18 @@ int main(int argc,char**argv){
                 }
                 if(sources)button(r,360,364,252,32,"A",romRow==0?"Import source":"Use source");
                 else if(romRow==0)button(r,360,364,252,32,"A",ui_ux::romAction(!providers.empty()));
-                else{aero::windowPanel(r,360,364,252,32,true);centerText(r,360,370,252,"Y  Remove file",1,ink);}
+                else if(romRow<=int(files.size())){aero::windowPanel(r,360,364,252,32,true);centerText(r,360,370,252,"Y  Remove file",1,ink);}else{aero::windowPanel(r,360,364,252,32,true);centerText(r,360,370,252,"Start  Refresh",1,ink);}
             }
-            std::string romNotice=romMessage.empty()?(romStage==1&&!romQuery.empty()?"Search: "+romQuery+"  |  "+ui_ux::count(romFiles.size(),"match","matches")+ (romFiles.empty()?" (X to clear)":""):"Only files you own or may download."):romMessage;
+            std::string romNotice=romMessage.empty()?(romStage==1&&!romQuery.empty()?"Search: "+romQuery+"  |  "+ui_ux::count(romFiles.size()+romAvailable.size(),"match","matches")+ (romFiles.empty()&&romAvailable.empty()?" (X to clear)":""):"Only files you own or may download."):romMessage;
             footer(r,romNotice,!romMessage.empty(),{"D-pad  Move","A  Open",romStage==1?"X Search / Y Remove":"Start  Refresh","B  Back"});
             if(romStage==1){ // Start remains accessible and visible even with search & delete controls.
                 aero::windowPanel(r,16,440,608,28,true);
-                const std::array<std::string,6> controls={"D-pad Move",romRow==0?"A Open":"","X Search",romRow>0?"Y Remove":"","Start Refresh","B Back"};
+                const std::array<std::string,6> controls={"D-pad Move",romRow==0?"A Open":"","X Search",romRow>0&&romRow<=int(romFiles.size())?"Y Remove":"","Start Refresh","B Back"};
                 for(int i=0;i<6;i++){int x=16+i*101;centerText(r,x+2,446,97,controls[i],1,ink);if(i>0)aero::fill(r,x,447,1,14,{138,180,205,255});}
             }
             if(romSearch){
                 aero::modal(r,38,53,564,382);aero::fill(r,0,436,640,44,{6,18,36,255});label(r,58,70,"Search ROM files",3,light);
-                label(r,58,102,"Filter file names in this system. Empty shows all.",1,muted);
+                label(r,58,102,"Filter files and source titles. Empty shows all.",1,muted);
                 aero::windowPanel(r,57,125,526,47,true);fit(r,67,138,romSearchDraft.empty()?"Type a file name...":romSearchDraft,2,ink,506);
                 for(int i=0;i<int(searchKeys.size());++i)keyboardKey(r,58+i%10*53,184+i/10*34,49,30,searchKeys[i],i==romSearchKey);
                 label(r,58,375,"A Type   Y Erase   START Search   B Cancel",1,accent);
@@ -958,7 +969,7 @@ int main(int argc,char**argv){
                 label(r,58,380,"A Confirm     B Back",2,accent);
             }
             if((job>0&&mode==6)||!romPending.empty()){
-                bool listing=romAction=="rom-list"||!romPending.empty();
+                bool listing=romAction=="rom-list"||romAction=="rom-list-refresh"||!romPending.empty();
                 aero::modal(r,44,138,552,200);
                 label(r,64,158,listing?"REFRESHING ROM LIBRARY":"ROM OPERATION",2,light);
                 auto st=listing?std::optional<owned_store::Status>{}:owned_store::read(storeFile);

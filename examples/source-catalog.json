@@ -1,0 +1,25 @@
+{
+  "sources": [
+    {
+      "id": "my-homebrew",
+      "name": "My homebrew library",
+      "base_url": "https://example.test",
+      "license_note": "Synthetic example; own or authorized files only",
+      "platform_map": {
+        "gb": "handheld",
+        "snes": "sixteen-bit",
+        "psx": "disc"
+      },
+      "catalog": {
+        "list_url": "{base_url}/library/{system_slug}/",
+        "next_page_regex": "<link rel=\"next\" href=\"([^\"]+)\"",
+        "item_regex": "<a class=\"item\" href=\"([^\"]+)\">([^<]+)</a>",
+        "item_url_group": 1,
+        "item_title_group": 2,
+        "max_pages": 5,
+        "max_items": 100,
+        "timeout": 20
+      }
+    }
+  ]
+}

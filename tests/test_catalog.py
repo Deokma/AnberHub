@@ -53,4 +53,119 @@ class Tests(unittest.TestCase):
             self.assertEqual(z.read("sonicdx/sonic-dx.aarch64"),(assets/"sonic-dx-r12-ui-cache.aarch64").read_bytes())
         self.assertTrue((assets/"sonicdx-muos-r12-ui-cache-source.tar.gz").is_file())
 
+
+# Independent authorized-source metadata fixtures. No network or ROM payloads.
+import contextlib, io
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"device"))
+import providers as p
+import rom_sources
+
+class FixtureClient:
+    def __init__(self,pages):self.pages=pages;self.calls=[]
+    @contextlib.contextmanager
+    def get(self,url):
+        self.calls.append(url)
+        body=self.pages[url].encode()
+        class Response(io.BytesIO):
+            def getheader(self,k,default=None):return 'text/html' if k=='Content-Type' else default
+        yield url,Response(body)
+
+class SourceCatalogTests(unittest.TestCase):
+    def config(self,**changes):
+        config={'id':'fixture-library','name':'Authorized test catalog','license_note':'Synthetic test only',
+          'base_url':'https://example.test','platform_map':{'gb':'handheld','snes':'sixteen-bit','psx':'disc'},
+          'catalog':{'list_url':'{base_url}/library/{system_slug}/','next_page_regex':r'<link rel="next" href="([^"]+)"',
+                     'item_regex':r'<a class="item" href="([^"]+)">([^<]+)</a>',
+                     'item_url_group':1,'item_title_group':2,'max_pages':3,'max_items':10,'timeout':5}}
+        return {**config,**changes}
+    def entries(self,system):
+        slug={'gb':'handheld','snes':'sixteen-bit','psx':'disc'}[system]
+        url='https://example.test/library/'+slug+'/'
+        return url,FixtureClient({url:f'<a class="item" href="/title/{system}">Fixture {system}</a>'})
+    def test_platform_slugs_and_filter(self):
+        c=p.validate(self.config(system='nes'))
+        self.assertNotIn('system',c)
+        for sid in ('gb','snes','psx'):
+            url,client=self.entries(sid)
+            data=p.catalog(c,sid,client)
+            self.assertEqual(client.calls,[url]);self.assertEqual(data['system'],sid)
+            self.assertEqual(data['items'][0]['title'],'Fixture '+sid)
+            self.assertTrue(rom_sources._eligible(c,sid))
+        self.assertFalse(rom_sources._eligible(c,'gba'))
+        with self.assertRaisesRegex(p.ProviderError,'System not supported by source'):p.catalog(c,'gba',FixtureClient({}))
+    def test_cache_scoped_ttl_refresh_and_failure(self):
+        c=p.validate(self.config())
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);_,gb=self.entries('gb');_,snes=self.entries('snes')
+            one=p.catalog_cached(app,c,'gb',client=gb,now=100000)
+            two=p.catalog_cached(app,c,'snes',client=snes,now=100001)
+            paths=app/'catalog-cache'
+            a=paths/'fixture-library-gb.json';b=paths/'fixture-library-snes.json'
+            original=a.read_bytes();other=b.read_bytes()
+            self.assertNotEqual(one['system'],two['system'])
+            self.assertEqual(p.catalog_cached(app,c,'gb',client=FixtureClient({}),now=100002),one)
+            self.assertEqual(a.read_bytes(),original);self.assertEqual(b.read_bytes(),other)
+            _,fresh=self.entries('gb')
+            p.catalog_cached(app,c,'gb',client=fresh,now=100000+p.CATALOG_TTL)
+            self.assertEqual(len(fresh.calls),1)
+            _,fresh=self.entries('gb')
+            p.catalog_cached(app,c,'gb',refresh=True,client=fresh,now=100001+p.CATALOG_TTL)
+            self.assertEqual(len(fresh.calls),1);self.assertEqual(b.read_bytes(),other)
+            before=a.read_bytes()
+            with self.assertRaises(KeyError):p.catalog_cached(app,c,'gb',refresh=True,client=FixtureClient({}),now=200000)
+            self.assertEqual(a.read_bytes(),before)
+    def test_single_scope_fallback_and_invalid(self):
+        c=p.validate(self.config(platform_map={},system='gb'))
+        url='https://example.test/library/gb/'
+        self.assertEqual(p.catalog(c,'gb',FixtureClient({url:'<a class="item" href="/title/gb">Fixture</a>'}))['last_url'],url)
+        self.assertFalse(p.source_supports(c,'psx'))
+        with self.assertRaisesRegex(p.ProviderError,'Invalid catalog'):p.validate(self.config(platform_map={}))
+        with self.assertRaisesRegex(p.ProviderError,'Invalid catalog platform map'):p.validate(self.config(platform_map={'unknown':'valid'}))
+        with self.assertRaises(p.ProviderError):p.validate(self.config(platform_map={'gb':'../../invalid'}))
+    def test_pagination_urls_and_limits(self):
+        c=p.validate(self.config())
+        url,_=self.entries('gb');nexturl=url+'?page=2'
+        pages={url:'<a class="item" href="/title/a">One</a><a class="item" href="https://elsewhere.test/forbidden">Skip</a><link rel="next" href="?page=2">',
+               nexturl:'<a class="item" href="/title/a">Duplicate</a><a class="item" href="/title/b">Two &amp; More</a>'}
+        client=FixtureClient(pages)
+        data=p.catalog(c,'gb',client)
+        self.assertEqual(client.calls,[url,nexturl]);self.assertEqual([x['title'] for x in data['items']],['One','Two & More'])
+        self.assertEqual(data['last_url'],url) # pagination query is not persisted
+    def test_large_page_and_config_change(self):
+        raw=self.config()
+        raw['catalog']['max_items']=100
+        c=p.validate(raw);url,_=self.entries('gb')
+        body=''.join(f'<a class="item" href="/title/{i}">Title {i}</a>' for i in range(120))
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);data=p.catalog_cached(app,c,'gb',client=FixtureClient({url:body}))
+            self.assertEqual(len(data['items']),100)
+            self.assertEqual(data['items'][-1]['title'],'Title 99')
+            changed=p.validate({**raw,'name':'Different configuration'})
+            self.assertIsNone(p.read_catalog_cache(app,changed,'gb'))
+    def test_snapshot_filters_and_metadata_only(self):
+        c=p.validate(self.config())
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);(app/'sources.json').write_text(json.dumps({'sources':[c]}))
+            _,client=self.entries('gb')
+            p.catalog_cached(app,c,'gb',client=client)
+            class Status:
+                def write(self,*_):pass
+            with patch.object(p,'Client',side_effect=AssertionError('unexpected network')):
+                rom_sources.write_list(app,'gb',Status())
+                raw=(app/'.rom-list.tsv').read_text()
+                self.assertIn('scope\tfixture-library\tgb\t1',raw)
+                self.assertIn('available\tfixture-library\tFixture gb\t0',raw)
+                self.assertNotIn('https://',raw)
+                rom_sources.write_list(app,'gba',Status())
+                self.assertNotIn('source\tfixture-library\t',(app/'.rom-list.tsv').read_text())
+    def test_cache_refuses_symlink(self):
+        c=p.validate(self.config())
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);app=root/'app';app.mkdir();outside=root/'other';outside.mkdir()
+            (app/'catalog-cache').symlink_to(outside,target_is_directory=True)
+            _,client=self.entries('gb')
+            with self.assertRaises(OSError):p.catalog_cached(app,c,'gb',client=client)
+            self.assertEqual(list(outside.iterdir()),[])
+
 if __name__=="__main__": unittest.main()

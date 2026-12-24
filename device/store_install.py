@@ -569,7 +569,7 @@ def safe_error_reason(exc):
 def main(argv):
     if len(argv) not in (4,5):return 2
     provider,app,ports,rid=argv[:4];
-    rom_actions=('rom','rom-list','rom-config','rom-delete')
+    rom_actions=('rom','rom-list','rom-list-refresh','rom-config','rom-delete')
     if (provider in ('custom','parser','config','rom','rom-config','rom-delete'))!=(len(argv)==5):return 2
     # ROM operations do not require a Ports directory to exist.
     app=Path(app).absolute() if provider in rom_actions else Path(app).resolve()

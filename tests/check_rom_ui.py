@@ -19,7 +19,7 @@ extern "C" int anberhub_fixture_entry(int,char**);
 int main(int argc,char** argv){
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 9;
     if(std::getenv("ROM_SCREENSHOT_SELECT")){
-        for(int i=0;i<3;i++){SDL_Event ev{};ev.type=SDL_CONTROLLERBUTTONDOWN;ev.cbutton.button=SDL_CONTROLLER_BUTTON_DPAD_DOWN;SDL_PushEvent(&ev);}
+        for(int i=0;i<std::atoi(std::getenv("ROM_SCREENSHOT_SELECT"));i++){SDL_Event ev{};ev.type=SDL_CONTROLLERBUTTONDOWN;ev.cbutton.button=SDL_CONTROLLER_BUTTON_DPAD_DOWN;SDL_PushEvent(&ev);}
         return anberhub_fixture_entry(argc,argv);
     }
     bool ok=true;
@@ -30,8 +30,13 @@ int main(int argc,char** argv){
         auto key=[](int button){SDL_Event ev{};ev.type=SDL_CONTROLLERBUTTONDOWN;ev.cbutton.button=button;return SDL_PushEvent(&ev)==1;};
         auto text=[](const char* value){SDL_Event ev{};ev.type=SDL_TEXTINPUT;std::strcpy(ev.text.text,value);return SDL_PushEvent(&ev)==1;};
         auto quit=[](){SDL_Event ev{};ev.type=SDL_QUIT;SDL_PushEvent(&ev);};
-        const int A=SDL_CONTROLLER_BUTTON_A,B=SDL_CONTROLLER_BUTTON_B,Y=SDL_CONTROLLER_BUTTON_Y,D=SDL_CONTROLLER_BUTTON_DPAD_DOWN,S=SDL_CONTROLLER_BUTTON_START,X=SDL_CONTROLLER_BUTTON_X;
-        ok=wait("rom-list|all|",1)&&key(A)&&wait("rom-list|nes|",1);
+        const int A=SDL_CONTROLLER_BUTTON_A,B=SDL_CONTROLLER_BUTTON_B,Y=SDL_CONTROLLER_BUTTON_Y,D=SDL_CONTROLLER_BUTTON_DPAD_DOWN,U=SDL_CONTROLLER_BUTTON_DPAD_UP,S=SDL_CONTROLLER_BUTTON_START,X=SDL_CONTROLLER_BUTTON_X;
+        ok=wait("rom-list|all|",1)&&key(A)&&wait("rom-list|nes|",1)&&key(S)&&wait("rom-list-refresh|nes|",1);
+        // A metadata-only catalog row is never eligible for ROM deletion.
+        for(int i=0;i<4;i++)ok=ok&&key(D);
+        ok=ok&&key(Y);pause(100);
+        ok=ok&&count("rom-delete|nes|Synthetic catalog title")==0;
+        for(int i=0;i<4;i++)ok=ok&&key(U);
         // Filter file names locally, then delete only the matching original filename.
         ok=ok&&key(X)&&text("Demo")&&key(S);pause(100);
         // Select an existing synthetic ROM, cancel confirmation, then confirm.
@@ -63,12 +68,13 @@ app=Path(app)
 assert system in ('all','nes','gba'),system
 arg=extra[0] if extra else ''
 log=Path(os.environ['ROM_FIXTURE_LOG'])
-if cmd=='rom-list':
-    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tgba\tGame Boy Advance\tmGBA','source\tdemo\tSynthetic authorized files\tnes']
+if cmd in ('rom-list','rom-list-refresh'):
+    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tgba\tGame Boy Advance\tmGBA','source\tdemo\tSynthetic authorized files\tnes','scope\tdemo\tnes\t1']
     if system=='nes':
         rows.append('path\tnes\t'+str(app/'roms/nes')+'\t1')
         if not (app/'deleted.fixture').exists():rows.extend(['rom\tnes\tDifferent.nes\t222','rom\tnes\tDemo.nes\t123'])
         elif (app/'installed.fixture').exists():rows.append('rom\tnes\tAuthorized.nes\t456')
+        rows.append('available\tdemo\tSynthetic catalog title\t0')
     elif system=='gba':rows.append('path\tgba\t'+str(app/'roms/gba')+'\t1')
     (app/'.rom-list.tsv').write_text('\n'.join(rows)+'\n')
 elif cmd=='rom-delete':
@@ -95,12 +101,15 @@ with tempfile.TemporaryDirectory(prefix='anberhub-rom-ui-') as tmp:
     assert (app/'deleted.fixture').exists() and (app/'installed.fixture').exists() and (app/'imported.fixture').exists() and (app/'imported-gba.fixture').exists()
     print((app/'operations.log').read_text())
     # Screenshot real UI, static synthetic snapshot. Screenshot flag suppresses network.
-    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tsnes\tSuper Nintendo\tSnes9x','system\tgba\tGame Boy Advance\tmGBA','system\tpsx\tPlayStation\tPCSX ReARMed','system\tdreamcast\tDreamcast\tFlycast','source\tdemo\tSynthetic authorized files\tnes','path\tnes\t/fixture/anberhub/roms/nes\t1','rom\tnes\tDemo.nes\t123','rom\tnes\tFinal Fantasy VII (USA) (Disc 1).nes\t524288','rom\tnes\t\u0421\u043e\u043d\u0438\u043a - \u0442\u0435\u0441\u0442.nes\t456']
+    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tsnes\tSuper Nintendo\tSnes9x','system\tgba\tGame Boy Advance\tmGBA','system\tpsx\tPlayStation\tPCSX ReARMed','system\tdreamcast\tDreamcast\tFlycast','source\tdemo\tSynthetic authorized files\tnes','scope\tdemo\tnes\t1','path\tnes\t/fixture/anberhub/roms/nes\t1','rom\tnes\tDemo.nes\t123','rom\tnes\tFinal Fantasy VII (USA) (Disc 1).nes\t524288','rom\tnes\t\u0421\u043e\u043d\u0438\u043a - \u0442\u0435\u0441\u0442.nes\t456','available\tdemo\tSynthetic catalog title\t0','available\tdemo\tAnother authorized title\t1']
     (app/'.rom-list.tsv').write_text('\n'.join(rows)+'\n')
     for args,dest in [([],out/'rom-platforms.bmp'),(['--selected-id','nes'],out/'rom-files.bmp')]:
         subprocess.run([root/'build/host/anberhub','--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',dest,*args],check=True,timeout=10,env=env)
         assert dest.read_bytes()[:2]==b'BM' and dest.stat().st_size>500_000
     selected=out/'rom-selected-cyrillic.bmp'
-    subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',selected,'--selected-id','nes'],check=True,timeout=10,env={**env,'ROM_SCREENSHOT_SELECT':'1'})
+    subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',selected,'--selected-id','nes'],check=True,timeout=10,env={**env,'ROM_SCREENSHOT_SELECT':'3'})
+    assert selected.read_bytes()[:2]==b'BM' and selected.stat().st_size>500_000
+    selected=out/'rom-source-catalog.bmp'
+    subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',selected,'--selected-id','nes'],check=True,timeout=10,env={**env,'ROM_SCREENSHOT_SELECT':'5'})
     assert selected.read_bytes()[:2]==b'BM' and selected.stat().st_size>500_000
 print('SDL ROMs local stub: selected list, delete cancel/confirm, install cancel/confirm, source import, automatic re-list: PASS')

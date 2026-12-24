@@ -16,13 +16,15 @@
 namespace rom_ui {
 namespace fs=std::filesystem;
 struct System {std::string id,name,hint;};
-struct Source {std::string id,name,system;};
+struct Source {std::string id,name,system;std::vector<std::string> scope;bool scoped=false,catalog=false;};
+struct Available {std::string source,title;};
 struct Rom {std::string system,name;std::uint64_t size;};
 struct Folder {std::string system,path;bool fallback;};
 struct Snapshot {
     std::vector<System> systems;
     std::vector<Source> sources;
     std::vector<Rom> roms;
+    std::vector<Available> available;
     std::vector<Folder> paths;
     const System* system(const std::string& id) const {
         auto it=std::find_if(systems.begin(),systems.end(),[&](const auto& s){return s.id==id;});
@@ -34,7 +36,7 @@ struct Snapshot {
     }
     std::vector<Source> eligible(const std::string& id) const {
         std::vector<Source> out;
-        for(const auto& s:sources)if(s.system.empty()||s.system==id)out.push_back(s);
+        for(const auto& s:sources)if(s.scoped?std::find(s.scope.begin(),s.scope.end(),id)!=s.scope.end():s.system.empty()||s.system==id)out.push_back(s);
         return out;
     }
     const std::vector<Rom>& files(const std::string& id)const {
@@ -74,6 +76,14 @@ inline std::optional<Snapshot> read(const fs::path& app){
         }else if(v[0]=="source"){
             if(!plain_text(v[2],320)||(!v[3].empty()&&!custom_sources::id_ok(v[3]))||!sources.insert(v[1]).second||sources.size()>256)return {};
             out.sources.push_back({v[1],v[2],v[3]});
+        }else if(v[0]=="scope"){
+            auto it=std::find_if(out.sources.begin(),out.sources.end(),[&](const auto& s){return s.id==v[1];});
+            if(it==out.sources.end()||(v[2]!="-"&&!custom_sources::id_ok(v[2]))||(v[3]!="0"&&v[3]!="1")||it->scope.size()>=64)return {};
+            if(std::find(it->scope.begin(),it->scope.end(),v[2])!=it->scope.end())return {};
+            it->scoped=true;it->catalog=it->catalog||v[3]=="1";it->scope.push_back(v[2]);
+        }else if(v[0]=="available"){
+            if(!plain_text(v[2],400)||v[3]!=std::to_string(out.available.size())||out.available.size()>=1500)return {};
+            out.available.push_back({v[1],v[2]});
         }else if(v[0]=="path"){
             if(!plain_text(v[2],4096)||!fs::path(v[2]).is_absolute()||(v[3]!="0"&&v[3]!="1")||!folders.insert(v[1]).second)return {};
             out.paths.push_back({v[1],v[2],v[3]=="1"});
@@ -85,6 +95,13 @@ inline std::optional<Snapshot> read(const fs::path& app){
     }
     if(out.systems.empty()||out.paths.size()>1)return {};
     for(const auto& s:out.sources)if(!s.system.empty()&&!out.system(s.system))return {};
+    for(const auto& s:out.sources)for(const auto& id:s.scope)if(id!="-"&&!out.system(id))return {};
+    if(!out.available.empty()){
+        if(out.paths.size()!=1)return {};
+        std::set<std::string> catalogSources;
+        for(const auto& s:out.eligible(out.paths.front().system))if(s.catalog)catalogSources.insert(s.id);
+        for(const auto& a:out.available)if(!catalogSources.count(a.source))return {};
+    }
     for(const auto& f:out.paths)if(!out.system(f.system))return {};
     for(const auto& f:out.roms)if(!out.system(f.system)||!out.folder(f.system))return {};
     return out;

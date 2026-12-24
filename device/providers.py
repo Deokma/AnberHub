@@ -1,7 +1,7 @@
 """Declarative HTTP sources; no site-specific implementation, no JS evaluation.
 Only explicit allowed HTTPS origins; parser config is local and never executed.
 """
-import contextlib, html, http.client, ipaddress, itertools, json, os, re, signal, socket, ssl, stat, time
+import contextlib, hashlib, html, http.client, ipaddress, itertools, json, os, re, signal, socket, ssl, stat, time, uuid
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit, quote
@@ -40,11 +40,11 @@ def clean_ref(url):
 def exact_url(url,config):
     p=parts(url);require(p.hostname in config['allowed_hosts'],'URL host not allowlisted');return url
 
-def bounded_regex(pattern,value):
+def bounded_regex(pattern,value,limit=65):
     # All resolution runs in the main thread; a local configuration cannot hang on regex.
     old=signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(ProviderError('Regex time limit exceeded')))
     signal.setitimer(signal.ITIMER_REAL,.3)
-    try:return list(itertools.islice(re.finditer(pattern,value),65))
+    try:return list(itertools.islice(re.finditer(pattern,value),limit))
     finally:signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,old)
 
 # Deliberate CSS subset: one simple tag/class/id/attribute selector. No scripts or XPath.
@@ -180,11 +180,11 @@ def _validate_ajax(c):
 
 def validate(cfg):
     require(isinstance(cfg,dict),'Source configuration must be an object')
-    allowed={'id','name','base_url','license_note','platform_map','game_url_template','selectors','archive_patterns','inline_patterns','headers','max_hops','follow_redirects','timeout','allowed_hosts','required_license','archive_selectors','ajax_steps','system'}
+    allowed={'id','name','base_url','license_note','platform_map','game_url_template','selectors','archive_patterns','inline_patterns','headers','max_hops','follow_redirects','timeout','allowed_hosts','required_license','archive_selectors','ajax_steps','system','catalog'}
     require(set(cfg)<=allowed,'Unknown source configuration field')
     c=dict(cfg);require(isinstance(c.get('id'),str) and ID.fullmatch(c['id']),'Invalid source ID')
     # Optional ROM scope is metadata; existing unscoped port configs stay unchanged.
-    if 'system' in c:
+    if 'system' in c and not ('catalog' in c and c.get('platform_map')):
         from systems import SYSTEMS
         require(isinstance(c['system'],str) and c['system'] in SYSTEMS,'Invalid system')
     require(label_text(c.get('name'),80) and label_text(c.get('license_note'),500),'Name and license note required')
@@ -217,6 +217,7 @@ def validate(cfg):
     if req is not None:
         require(isinstance(req,dict) and set(req)=={'css','attr','values'} and text(req['css'],150) and req['attr'] in ('href','content') and isinstance(req['values'],list) and 1<=len(req['values'])<=12 and all(text(v,512) for v in req['values']),'Invalid license rule');selector(req['css'])
     _validate_ajax(c)
+    if "catalog" in c:_validate_catalog(c)
     return c
 
 def load_configs(path):
@@ -408,3 +409,166 @@ def resolve(c,url,client,progress=lambda _:None,*,accept_url=archive_url):
             require(license_ok,'Required license marker not found')
             return _resolve_ajax(c,final,client,progress,accept_url)
         require(found,'No matching archive or download page');url=found
+
+
+# Optional metadata-only catalogs for authorized sources. No archive fetch,
+# POST resolution or game installation is performed by catalog browsing.
+CATALOG_TTL=24*60*60
+CATALOG_MAX_BYTES=1024*1024
+CATALOG_MAX_SECONDS=90
+_CATALOG_FIELDS={'list_url','next_page_regex','item_regex','item_url_group',
+                 'item_title_group','max_pages','max_items','timeout'}
+
+def source_supports(c,system):
+    mapping=c.get('platform_map',{})
+    if mapping:return system in mapping
+    return c.get('system')==system if 'system' in c else 'catalog' not in c
+
+def _catalog_url(c,system):
+    require(source_supports(c,system),'System not supported by source')
+    slug=c.get('platform_map',{}).get(system,system)
+    return _ajax_url(c['catalog']['list_url'],{'base_url':c['base_url'].rstrip('/'),
+                                             'system_slug':slug},c)
+
+def _catalog_pattern(pattern):
+    require(text(pattern,600),'Invalid catalog')
+    try:return re.compile(pattern)
+    except re.error:raise ProviderError('Invalid catalog')
+
+def _validate_catalog(c):
+    from systems import SYSTEMS
+    rule=c['catalog'];mapping=c.get('platform_map',{})
+    require(isinstance(rule,dict) and set(rule)<=_CATALOG_FIELDS,'Invalid catalog')
+    require(bool(mapping) or c.get('system') in SYSTEMS,'Invalid catalog')
+    require(all(key in SYSTEMS for key in mapping),'Invalid catalog platform map')
+    rule=dict(rule)
+    for key,default,maximum in [('max_pages',5,20),('max_items',100,500),('timeout',20,60)]:
+        rule.setdefault(key,default)
+        require(type(rule[key]) is int and (2 if key=='timeout' else 1)<=rule[key]<=maximum,'Invalid catalog')
+    require('list_url' in rule and 'item_regex' in rule and 'item_url_group' in rule and 'item_title_group' in rule,'Invalid catalog')
+    require(text(rule['list_url'],512) and '{system_slug}' in rule['list_url'],'Invalid catalog')
+    pattern=_catalog_pattern(rule['item_regex'])
+    groups=[rule['item_url_group'],rule['item_title_group']]
+    require(all(type(g) is int and 1<=g<=pattern.groups for g in groups) and groups[0]!=groups[1] and pattern.groups<=8,'Invalid catalog')
+    if rule.get('next_page_regex'):
+        require(_catalog_pattern(rule['next_page_regex']).groups==1,'Invalid catalog')
+    elif 'next_page_regex' in rule:require(rule['next_page_regex']=='','Invalid catalog')
+    c['catalog']=rule
+    if mapping:c.pop('system',None)
+    for system in mapping or [c['system']]:_catalog_url(c,system)
+
+def _catalog_item(c,url,title):
+    require(isinstance(url,str) and isinstance(title,str),'Invalid catalog')
+    exact_url(url,c)
+    require(not parts(url).query and len(url)<=512,'Invalid catalog item')
+    title=' '.join(html.unescape(title).split())
+    require(label_text(title,200) and len(title.encode('utf-8'))<=400 and
+            all(ord(ch) not in range(127,160) and ch not in '\u2028\u2029' for ch in title),'Invalid catalog item')
+    return {'url':url,'title':title}
+
+def catalog(c,system,client=None,progress=lambda _:None):
+    require('catalog' in c,'Invalid catalog')
+    url=_catalog_url(c,system)
+    rule=c['catalog'];result=[];seen=set();visited=set()
+    # Dedicated bounded GET budget. Existing game resolver hop budget is unchanged.
+    client=client if client is not None else Client({**c,'timeout':rule['timeout'],'max_hops':min(40,rule['max_pages']*2)})
+    last=url;deadline=time.monotonic()+CATALOG_MAX_SECONDS
+    for page in range(rule['max_pages']):
+        require(time.monotonic()<deadline,'Catalog request time limit exceeded')
+        require(url not in visited,'Source link loop');visited.add(url)
+        progress(f'Reading source catalog page {page+1}')
+        # A slow streaming page or DNS resolution cannot indefinitely block
+        # the worker. SIGTERM remains independent and aborts without a cache write.
+        remaining=deadline-time.monotonic()
+        require(remaining>0,'Catalog request time limit exceeded')
+        alarm=signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(ProviderError('Catalog request time limit exceeded')))
+        signal.setitimer(signal.ITIMER_REAL,remaining)
+        try:
+            with client.get(url) as (final,response):
+                exact_url(final,c)
+                require('text/html' in response.getheader('Content-Type','').lower() or
+                        'application/xhtml' in response.getheader('Content-Type','').lower(),'Expected HTML or archive URL')
+                raw=response.read(MAX_PAGE+1);require(len(raw)<=MAX_PAGE,'Source page too large')
+        finally:
+            signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,alarm)
+        body=raw.decode('utf-8','replace')
+        if c.get('required_license'):
+            license=c['required_license'];values=[v for group in Page(body).values([{'css':license['css'],'attr':license['attr']}]) for v in group]
+            require(any(v in license['values'] for v in values),'Required license marker not found')
+        last=clean_ref(final)
+        for match in bounded_regex(rule['item_regex'],body,rule['max_items']+1):
+            href=match.group(rule['item_url_group']);title=match.group(rule['item_title_group'])
+            if not href or not title:continue
+            try:item=_catalog_item(c,urljoin(final,html.unescape(href)),title)
+            except ProviderError:continue
+            if item['url'] not in seen:
+                seen.add(item['url']);result.append(item)
+            if len(result)>=rule['max_items']:break
+        if len(result)>=rule['max_items'] or not rule.get('next_page_regex') or page+1>=rule['max_pages']:break
+        nxt=choose(next(pattern_values([rule['next_page_regex']],body)),final,c,False)
+        if not nxt:break
+        url=nxt
+    return {'source':c['id'],'system':system,'fetched_at':int(time.time()),'last_url':last,'items':result}
+
+def _catalog_fingerprint(c):
+    return hashlib.sha256(json.dumps(c,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+def _catalog_cache_dir(app,create=False):
+    from systems import open_directory
+    path=Path(app)/'catalog-cache'
+    if create:
+        # Validate all ancestors before creating or reopening the cache.
+        with open_directory(Path(app)) as fd:
+            try:os.mkdir('catalog-cache',mode=0o700,dir_fd=fd)
+            except FileExistsError:pass
+    return open_directory(path)
+
+def _catalog_cache_name(c,system):
+    require(ID.fullmatch(c['id']) and ID.fullmatch(system),'Invalid catalog')
+    _catalog_url(c,system)
+    return c['id']+'-'+system+'.json'
+
+def read_catalog_cache(app,c,system,now=None):
+    name=_catalog_cache_name(c,system)
+    try:
+        with _catalog_cache_dir(app) as directory:
+            fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+            with os.fdopen(fd,'rb') as f:
+                require(stat.S_ISREG(os.fstat(f.fileno()).st_mode),'Invalid catalog cache')
+                raw=f.read(CATALOG_MAX_BYTES+1)
+        require(len(raw)<=CATALOG_MAX_BYTES,'Invalid catalog cache')
+        data=json.loads(raw);require(isinstance(data,dict),'Invalid catalog cache')
+        require(data.get('source')==c['id'] and data.get('system')==system and
+                data.get('config_sha256')==_catalog_fingerprint(c),'Invalid catalog cache')
+        t=data.get('fetched_at');require(type(t) is int and 0<=t<=(time.time() if now is None else now),'Invalid catalog cache')
+        last=data['last_url'];exact_url(last,c);require(not parts(last).query,'Invalid catalog cache')
+        items=data['items'];require(isinstance(items,list) and len(items)<=c['catalog']['max_items'],'Invalid catalog cache')
+        require(all(isinstance(i,dict) and set(i)=={'url','title'} and _catalog_item(c,i['url'],i['title'])==i for i in items),'Invalid catalog cache')
+        return data
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):return None
+
+def catalog_cached(app,c,system,*,refresh=False,client=None,progress=lambda _:None,now=None):
+    name=_catalog_cache_name(c,system)
+    old=read_catalog_cache(app,c,system,now)
+    clock=time.time() if now is None else now
+    if not refresh and old is not None and clock-old['fetched_at']<CATALOG_TTL:return old
+    # A failed refresh never deletes a previously valid cache. Caller decides
+    # whether to show stale metadata rather than claim success.
+    data=catalog(c,system,client,progress)
+    data['config_sha256']=_catalog_fingerprint(c)
+    data['fetched_at']=int(clock)
+    raw=json.dumps(data,ensure_ascii=False).encode()
+    require(len(raw)<=CATALOG_MAX_BYTES,'Invalid catalog cache')
+    with _catalog_cache_dir(app,True) as directory:
+        tmp='.catalog-'+uuid.uuid4().hex+'.tmp'
+        fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=directory)
+        try:
+            with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
+            # Replacing a symlink is safe but do not modify an unexpected path.
+            try:require(stat.S_ISREG(os.stat(name,dir_fd=directory,follow_symlinks=False).st_mode),'Invalid catalog cache')
+            except FileNotFoundError:pass
+            os.replace(tmp,name,src_dir_fd=directory,dst_dir_fd=directory)
+        finally:
+            try:os.unlink(tmp,dir_fd=directory)
+            except FileNotFoundError:pass
+    return data

@@ -1,5 +1,7 @@
 """Neutral, opt-in ROM source management for authorized files only."""
 import os
+import http.client
+import time
 import re
 import tempfile
 from pathlib import Path
@@ -31,7 +33,7 @@ def _configs(app,required=False):
 
 
 def _eligible(config,system_id):
-    return not config.get('system') or config['system']==system_id
+    return providers.source_supports(config,system_id)
 
 
 def _safe_field(value,limit=4096):
@@ -61,7 +63,7 @@ def accepts_url(url,system):
         return False
 
 
-def write_list(app,system_id,status):
+def write_list(app,system_id,status,refresh=False):
     status.write('checking','Reading ROM platforms')
     registry=systems.load_systems(app)
     if system_id!='all' and system_id not in registry:
@@ -81,9 +83,17 @@ def write_list(app,system_id,status):
         rows.append(row)
     for sid,system in registry.items():
         add('system',sid,system['name'],system['emulator_hint'])
-    for cid,config in _configs(app).items():
-        if system_id=='all' or _eligible(config,system_id):
-            add('source',cid,config['name'],config.get('system',''))
+    configs=_configs(app)
+    eligible={cid:c for cid,c in configs.items() if system_id=='all' or _eligible(c,system_id)}
+    for cid,config in eligible.items():
+        mapping=config.get('platform_map',{})
+        scoped=[sid for sid in registry if _eligible(config,sid)]
+        # Keep the original four-column source row and add explicit scope rows.
+        add('source',cid,config['name'],config.get('system','') if not mapping else '')
+        if mapping or 'catalog' in config:
+            for sid in scoped:add('scope',cid,sid,'1' if 'catalog' in config else '0')
+            # A mapping to no known ROM system is not universal.
+            if not scoped:add('scope',cid,'-','0')
     if system_id!='all':
         target,fallback=systems.rom_target(app,system_id,create=False)
         add('path',system_id,str(target),'1' if fallback else '0')
@@ -91,6 +101,26 @@ def write_list(app,system_id,status):
             if not _safe_field(basename,MAX_BASENAME_BYTES):
                 continue
             add('rom',system_id,basename,str(size))
+    catalog_errors=0;catalog_items=0;truncated=False
+    if system_id!='all':
+        deadline=time.monotonic()+120
+        for cid,config in eligible.items():
+            if 'catalog' not in config:continue
+            data=providers.read_catalog_cache(app,config,system_id)
+            stale=data is None or time.time()-data['fetched_at']>=providers.CATALOG_TTL
+            if (refresh or stale) and time.monotonic()<deadline:
+                try:
+                    data=providers.catalog_cached(app,config,system_id,refresh=refresh,
+                         progress=lambda detail:status.write('checking',detail))
+                except (OSError,ValueError,http.client.HTTPException):
+                    catalog_errors+=1 # Preserve old valid cached entries on failure.
+            elif refresh or stale:catalog_errors+=1
+            if not data:continue
+            for item in data['items']:
+                if catalog_items>=1500 or used+len(item['title'].encode('utf-8'))+128>MAX_LIST_BYTES:
+                    truncated=True;break
+                add('available',cid,item['title'],str(catalog_items))
+                catalog_items+=1
     destination=app/LIST_FILE
     if destination.is_symlink():
         raise ValueError('Unsafe status path')
@@ -107,7 +137,10 @@ def write_list(app,system_id,status):
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    status.write('complete','ROM platforms ready')
+    detail='ROM platforms ready'
+    if catalog_errors:detail='Some source catalogs unavailable; previous cache kept'
+    elif truncated:detail='Catalog display limit reached; refine source settings'
+    status.write('complete',detail)
 
 
 def download(app,system_id,status,spec,stream):
@@ -150,8 +183,8 @@ def download(app,system_id,status,spec,stream):
 
 
 def dispatch(action,app,system_id,status,value=None,*,stream,import_config):
-    if action=='rom-list':
-        return write_list(app,system_id,status)
+    if action in ('rom-list','rom-list-refresh'):
+        return write_list(app,system_id,status,refresh=action=='rom-list-refresh')
     if action=='rom-config':
         if system_id!='all':
             selected_system(app,system_id)
