@@ -5,7 +5,29 @@ action="$1"; shift
 # Use only the already-installed official HarbourMaster, never unpack a port ourselves.
 # Status 11 means safely queued, 12 means installer failed and the verified ZIP is kept.
 phase=""
-phase_set(){ [ -z "$phase" ] || printf '%s\n' "$1" > "$phase"; }
+phase_set(){
+  [ -n "$phase" ] || return 0
+  [ ! -L "$phase" ] && [ ! -d "$phase" ] || return 2
+  phase_tmp=$(mktemp "$(dirname -- "$phase")/.anberhub-phase.XXXXXX") || return 7
+  if printf '%s\n' "$1" > "$phase_tmp" && mv -f -- "$phase_tmp" "$phase"; then return 0; fi
+  rm -f -- "$phase_tmp"
+  return 7
+}
+# Publish *only* the generated temporary basename. The UI can stat that file
+# inside the confirmed destination without following arbitrary paths or links.
+progress=""
+progress_publish(){
+  [ -n "$phase" ] || return 0
+  pdir=$(dirname -- "$phase")
+  target="$pdir/.anberhub-download-progress"
+  [ ! -L "$target" ] && [ ! -d "$target" ] || return 0
+  marker=$(mktemp "$pdir/.anberhub-progress.XXXXXX") || return 0
+  if printf 'ANBERHUB-DOWNLOAD\t1\n%s\n' "$(basename -- "$1")" > "$marker" &&
+     mv -f -- "$marker" "$target"; then progress="$target"; else rm -f -- "$marker"; fi
+  return 0
+}
+progress_cleanup(){ [ -z "$progress" ] || rm -f -- "$progress"; }
+
 install_verified_port(){
   archive="$1"
   pm=""
@@ -87,7 +109,7 @@ sonic-update)
   ;;
 queue|install|own)
   dest="$1"; name="$2"; url="$3"; size="$4"; hash="$5"
-  if [ "$action" = install ]; then
+  if [ "$action" = install ] || { [ "$action" = own ] && [ -n "${6:-}" ]; }; then
     phase="${6:-}"
     [ -n "$phase" ] && [ "$(basename -- "$phase")" = .anberhub-install-state ] && [ -d "$(dirname -- "$phase")" ] && [ ! -L "$phase" ] && [ ! -L "$phase.log" ] || exit 2
     phase_set downloading
@@ -115,6 +137,7 @@ queue|install|own)
     if [ "$action" = own ]; then
       [ "$(wc -c < "$dest/$name" | tr -d ' ')" = "$size" ] &&
       [ "$(sha256sum "$dest/$name" | cut -d' ' -f1)" = "$hash" ] || exit 3
+      phase_set downloaded
       exit 0
     fi
     if [ "$action" = install ] && [ "$(wc -c < "$dest/$name" | tr -d ' ')" = "$size" ] && [ "$(md5sum "$dest/$name" | cut -d' ' -f1)" = "$hash" ]; then
@@ -125,16 +148,18 @@ queue|install|own)
   available=$(df -Pk "$dest" | awk 'END {print $4}')
   [ "$available" -gt $(( size / 1024 + 16384 )) ] || exit 4
   tmp=$(mktemp "$dest/.anberhub.XXXXXX") || exit 7
-  trap 'rm -f -- "$tmp"' EXIT
+  trap 'rm -f -- "$tmp"; progress_cleanup' EXIT
   trap 'exit 130' HUP INT TERM
+  progress_publish "$tmp"
   curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 --max-filesize "$size" -o "$tmp" "$url" || exit 10
+  phase_set checking
   [ "$(wc -c < "$tmp" | tr -d ' ')" = "$size" ] || exit 5
   if [ "$action" != own ]; then actual=$(md5sum "$tmp" | cut -d' ' -f1); else actual=$(sha256sum "$tmp" | cut -d' ' -f1); fi
   [ "$actual" = "$hash" ] || exit 5
   [ ! -e "$dest/$name" ] || exit 3
   mv -n -- "$tmp" "$dest/$name" || exit 7
   [ ! -e "$tmp" ] || exit 3
-  if [ "$action" = install ]; then install_verified_port "$dest/$name"; fi
+  if [ "$action" = install ]; then install_verified_port "$dest/$name"; else phase_set downloaded; fi
   ;;
 *) exit 2;;
 esac

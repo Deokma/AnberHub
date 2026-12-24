@@ -15,13 +15,13 @@ enum class Theme { Aero, NXE, Midnight, Classic };
 enum class Layout { List, Grid, Carousel };
 inline constexpr std::array<const char*,4> themes{"Aero Glass","Xbox-inspired NXE","Midnight","Classic"};
 inline constexpr std::array<const char*,3> layouts{"List + cover","Cover grid","Carousel"};
-inline constexpr std::array<const char*,6> tiles{"All games","PortMaster","OldBits","Deokma ports","ROM library","Settings"};
+inline constexpr std::array<const char*,8> tiles{"All games","PortMaster","OldBits","Deokma ports","ROM library","Settings","My library","Downloads"};
 struct State {
     Theme theme=Theme::Aero;
     Layout layout=Layout::List;
     bool motion=true,largeTitles=false;
-    std::array<int,6> order{0,1,2,3,4,5};
-    std::array<bool,6> shown{true,true,true,true,true,true};
+    std::array<int,8> order{0,1,2,3,4,5,6,7};
+    std::array<bool,8> shown{true,true,true,true,true,true,true,true};
     std::vector<int> visible()const{
         std::vector<int> result;
         for(int i:order)if(shown[i])result.push_back(i);
@@ -33,7 +33,7 @@ struct State {
     }
     bool valid()const{
         if(int(theme)<0||int(theme)>3||int(layout)<0||int(layout)>2||!shown[5])return false;
-        auto v=order;std::sort(v.begin(),v.end());return v==std::array<int,6>{0,1,2,3,4,5};
+        auto v=order;std::sort(v.begin(),v.end());return v==std::array<int,8>{0,1,2,3,4,5,6,7};
     }
 };
 inline int cycle(int current,int count,int delta){return (current+count+delta)%count;}
@@ -49,16 +49,16 @@ inline int move(int current,int count,Layout layout,int action,int rows){
     return std::clamp(current+delta,0,count-1);
 }
 inline std::string serialize(const State& s){
-    std::ostringstream out;out<<"ANBERHUB-APPEARANCE 1\n"<<int(s.theme)<<' '<<int(s.layout)<<' '<<s.motion<<' '<<s.largeTitles<<'\n';
+    std::ostringstream out;out<<"ANBERHUB-APPEARANCE 2\n"<<int(s.theme)<<' '<<int(s.layout)<<' '<<s.motion<<' '<<s.largeTitles<<'\n';
     for(int i:s.order)out<<i<<' ';out<<'\n';for(bool b:s.shown)out<<b<<' ';out<<'\n';return out.str();
 }
 inline std::optional<State> parse(const std::string& text){
     if(text.size()>512)return {};
-    std::istringstream in(text);std::string h;std::getline(in,h);if(h!="ANBERHUB-APPEARANCE 1")return {};
+    std::istringstream in(text);std::string h;std::getline(in,h);bool legacy=h=="ANBERHUB-APPEARANCE 1";if(!legacy&&h!="ANBERHUB-APPEARANCE 2")return {};
     State s;int t,l,m,b;if(!(in>>t>>l>>m>>b)||t<0||t>3||l<0||l>2||m<0||m>1||b<0||b>1)return {};
     s.theme=Theme(t);s.layout=Layout(l);s.motion=m;s.largeTitles=b;
-    for(auto& i:s.order)if(!(in>>i))return {};
-    for(auto& v:s.shown){int n;if(!(in>>n)||n<0||n>1)return {};v=n;}
+    for(int i=0;i<(legacy?6:8);++i)if(!(in>>s.order[i]))return {};
+    for(int i=0;i<(legacy?6:8);++i){int n;if(!(in>>n)||n<0||n>1)return {};s.shown[i]=n;}
     std::string extra;if(in>>extra||!s.valid())return {};return s;
 }
 inline State load(const fs::path& dir){

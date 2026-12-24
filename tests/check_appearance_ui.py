@@ -63,8 +63,8 @@ with tempfile.TemporaryDirectory(prefix='anberhub-appearance-') as name:
  render('DDRAADDDDA','tile-editor')
  # Move first tile below the second, and hide it. Settings is always accessible.
  render('DDRAADDDDANASSB','home-custom')
- assert prefs.read_text().splitlines()[2].strip()=='1 0 2 3 4 5'
- assert prefs.read_text().splitlines()[3].strip()=='0 1 1 1 1 1'
+ assert prefs.read_text().splitlines()[2].strip()=='1 0 2 3 4 5 6 7'
+ assert prefs.read_text().splitlines()[3].strip()=='0 1 1 1 1 1 1 1'
  # Invalid or corrupt files fall back to defaults; no write is attempted by rendering.
  prefs.write_text('invalid')
  assert render('','invalid-fallback')==aero

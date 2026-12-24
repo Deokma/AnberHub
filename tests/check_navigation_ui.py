@@ -44,8 +44,8 @@ with tempfile.TemporaryDirectory(prefix='anberhub-nav-') as name:
  def edge(buf,x,y):
   return rgb(buf,x,y)[0]>120
  home=render('','home')
- # Six tiles must share identical outside edges, column widths and gutters.
- for y in (130,240,350):
+ # Eight tiles must share identical outside edges, column widths and gutters.
+ for y in (120,200,280,360):
   assert all(edge(home,x,y) for x in (16,313,326,623))
   assert not any(edge(home,x,y) for x in (15,314,325,624))
  assert all(edge(home,x,40) and edge(home,x,454) for x in (16,623))

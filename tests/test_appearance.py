@@ -13,13 +13,14 @@ SOURCE=r"""
 int main(int argc,char**argv) {
  namespace a=appearance; namespace fs=std::filesystem;
  auto dir=fs::path(argv[1]);
- a::State state;assert(state.valid()&&state.visible().size()==6);
+ a::State state;assert(state.valid()&&state.visible().size()==8);
  state.theme=a::Theme::NXE;state.layout=a::Layout::Grid;
  state.shown[0]=false;std::swap(state.order[0],state.order[1]);
  state.motion=false;state.largeTitles=true;
  assert(state.visible().front()==1&&state.index(5)==4&&a::pageSize(state)==6);
  assert(a::save(dir,state));auto loaded=a::load(dir);
  assert(a::serialize(loaded)==a::serialize(state));
+ auto legacy=a::parse("ANBERHUB-APPEARANCE 1\n1 2 0 0\n1 0 2 3 4 5\n0 1 1 1 1 1\n");assert(legacy&&legacy->order[6]==6&&legacy->shown[7]&&legacy->visible().size()==7);
  assert(a::move(0,5,a::Layout::Grid,1,7)==3);
  assert(a::move(3,5,a::Layout::Grid,4,7)==4);
  assert(a::move(4,5,a::Layout::Carousel,4,7)==4);

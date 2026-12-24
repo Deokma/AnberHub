@@ -2,7 +2,17 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**Local 0.2.6 appearance preview (not published). Not an official PortMaster or OldBits product. The new appearance controls are tested on a Linux SDL host; physical handheld verification is pending.**
+**Local 0.2.7 library preview (not published). Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
+
+## Library, downloads and setup (0.2.7 preview)
+
+The Home view adds **My library** and **Downloads**. Existing 0.2.6 appearance preferences migrate automatically with the new tiles visible. They can be reordered or hidden in Appearance; Settings always remains reachable.
+
+- **Download center:** confirmed compatible catalogue packages can be queued (up to 16 waiting). One worker runs at a time. After each job, the next package is resolved against the current catalogue and revalidated before dispatch. A failed or interrupted catalogue download can be retried with A; Y removes a waiting entry or cancels a safe active download. The official installer is never interrupted while installing. Real downloaded bytes, speed and estimated remaining time are available for package downloads; original-game-file and ROM operations show their real stage, not made-up byte progress. History retains up to 48 records across launches. Queue dispatch and history live in `anberhub/.download-history.tsv`; no URLs or credentials are stored there. A streamed transfer cannot yet be resumed from a partial file; retry starts from the beginning.
+- **My library:** scans the detected Ports directory and app-owned downloads, listing real local shell launchers separately from verified/archive-only and pending installer files. A launches a validated local launcher only after confirmation, then AnberHub returns on exit. A launcher is not proof of complete or playable game data. No automatic uninstall or deletion of game files/saves is performed. Start refreshes the local inventory. ROM files remain in the ROM library.
+- **Game cards:** press SELECT (F7 on USB keyboard), or X → Open game details. Cards include the original cover, catalogued source/status, compatibility, archive size when known, and whether original data is needed. A applies the same trusted install/download validation and confirmation; Y adds original files where supported. No unverified screenshot/description is invented.
+- **First-time setup:** six pages for welcome, storage detection, theme/layout, ROM folder, authorized-source guidance and review. New packaged installs offer it automatically; existing users can open Settings → First-time setup. The wizard only detects current storage and saves appearance choices after explicit confirmation. It never creates/moves ROM folders, installs games or changes source accounts. `anberhub/.setup-v1.done` remains outside versioned folders.
+- Native SDL regression: `python3 tests/check_hub_ui.py`. Synthetic fixtures exercise real game-card navigation, local launcher handoff and return, setup persistence, actual streamed local package bytes and a serial two-package queue. No external game data is downloaded during tests.
 
 ## Appearance preview (0.2.6)
 
