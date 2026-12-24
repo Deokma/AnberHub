@@ -64,13 +64,16 @@ update-check|update-check-manual|update-apply)
   current_hash=$(sha256sum "$updater" | cut -d' ' -f1)
   if [ "$current_hash" != "$wanted" ]; then
     # Migrate only the known old shipped updater, not a customized user script.
-    case "$current_hash" in a6df1b5e7a6a0d4de31ba3226d9a0def7b1e052052ae7908549ac481f751155a) ;; *) exit 3;; esac
+    case "$current_hash" in
+      a6df1b5e7a6a0d4de31ba3226d9a0def7b1e052052ae7908549ac481f751155a) backup="$root/update.sh.before-prompt";;
+      968edda6907ff6fe45acfbde172ba40e7d32de98d33ec759a6e928c2573f76cf) backup="$root/update.sh.before-network";;
+      *) exit 3;;
+    esac
     tmp=$(mktemp "$root/.updater-v2.XXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
     cat "$(dirname -- "$0")/update.sh" > "$tmp" # EMBED_UPDATER_BODY
     [ "$(sha256sum "$tmp" | cut -d' ' -f1)" = "$wanted" ] || exit 5
     [ ! -L "$updater" ] && [ "$(sha256sum "$updater" | cut -d' ' -f1)" = "$current_hash" ] || exit 3
-    backup="$root/update.sh.before-prompt"
     [ ! -L "$backup" ] || exit 3
     if [ ! -e "$backup" ]; then cp -n -- "$updater" "$backup" || exit 7; fi
     [ -f "$backup" ] && [ "$(sha256sum "$backup" | cut -d' ' -f1)" = "$current_hash" ] || exit 3

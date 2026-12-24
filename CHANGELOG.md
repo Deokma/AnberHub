@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.10 — local preview (not published)
+
+- Update checks and downloads prefer IPv4, with a bounded fallback to the normal address family only after connectivity errors. TLS verification stays enabled.
+- Known previous confirmation updater migrates safely with a separate backup. A customized script is still not replaced.
+- Specific update failure status for DNS, connection, timeout, HTTP, TLS and invalid local update helper. ROM listing text reflects configured metadata catalogs.
+- Verified on the RG40XX H: ordinary DNS timed out even at 12 seconds; IPv4 returned the public release manifest in 0.26 seconds. The matching updater hotfix completed a manual check successfully without installing or deleting anything.
+
 ## 0.2.9 — local preview (not published)
 
 - Optional metadata catalog per authorized JSON source.

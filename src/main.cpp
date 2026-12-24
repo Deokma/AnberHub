@@ -699,7 +699,7 @@ int main(int argc,char**argv){
         }
         if(auto result=updateProbe.poll()){
             if(result->success&&result->offer&&result->offer->current==app_update::current(linkDir)&&!updateDismissed)updateOffer=std::move(result->offer);
-            else if(updateManual)notice=result->success&&!result->offer?"AnberHub is up to date":"Could not check for updates; try again in Settings";
+            else if(updateManual)notice=result->success&&!result->offer?"AnberHub is up to date":app_update::errorMessage(result->code);
             updateManual=false;
         }
         if(updateOffer&&!job&&!wizard&&!confirm&&!libraryConfirm&&!cardOpen&&!browseOptions&&!searchEdit&&customId.empty()&&storePromptId.empty()&&linkPromptId.empty()&&!romSearch&&(home||source!=6||romStage<3))showUpdate=true;
@@ -974,7 +974,7 @@ int main(int argc,char**argv){
                 label(r,64,158,listing?"REFRESHING ROM LIBRARY":"ROM OPERATION",2,light);
                 auto st=listing?std::optional<owned_store::Status>{}:owned_store::read(storeFile);
                 label(r,64,197,listing?"Checking configured systems and files...":st?st->detail:"Starting local ROM helper...",1,accent,85);
-                label(r,64,242,listing?"No network activity for listing.":st&&st->mode=="installing"?"Do not power off while installing.":"Only the selected ROM operation is running.",1,muted,85);
+                label(r,64,242,listing?"Reading local files and configured catalogs.":st&&st->mode=="installing"?"Do not power off while installing.":"Only the selected ROM operation is running.",1,muted,85);
                 label(r,64,280,romAction=="rom-delete"||(st&&st->mode=="installing")?"Please wait.": "B: Cancel",1,muted,85);
             }
         }else{

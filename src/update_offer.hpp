@@ -49,7 +49,20 @@ inline std::optional<Offer> parse(const std::string& raw){
     auto n=std::stoull(f[3]);if(n==0||n>20971520)return {};
     return Offer{f[0],f[1],f[2],f[3]};
 }
-struct Result {bool success=false;std::optional<Offer> offer;};
+struct Result {bool success=false;std::optional<Offer> offer;int code=-1;};
+inline std::string errorMessage(int code){
+    switch(code){
+      case 6:return "Update DNS lookup failed (6). Check Wi-Fi";
+      case 7:return "Update connection or storage failed (7)";
+      case 22:return "Update server HTTP error (22)";
+      case 28:return "Update network timeout (28). Check Wi-Fi";
+      case 35:case 60:return "Update TLS error. Check date and time";
+      case 2:return "Invalid update helper or release manifest (2)";
+      case 3:return "Updater differs from shipped version (3)";
+      case -1:return "Invalid response from update helper";
+      default:return "Could not check for updates (code "+std::to_string(code)+")";
+    }
+}
 class Probe {
     pid_t pid_=0;int fd_=-1;std::string output_;bool overflow_=false;
     void readAvailable(){
@@ -86,7 +99,7 @@ public:
         bool ok=done>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0&&!overflow_;
         auto offer=ok&&!output_.empty()?parse(output_):std::optional<Offer>{};
         if(ok&&!output_.empty()&&!offer)ok=false;
-        return Result{ok,std::move(offer)};
+        return Result{ok,std::move(offer),!ok&&done>0&&WIFEXITED(status)&&WEXITSTATUS(status)!=0?WEXITSTATUS(status):-1};
     }
 };
 }

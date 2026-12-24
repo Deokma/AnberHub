@@ -55,9 +55,15 @@ case "$action" in
   --apply) [ "$#" -eq 3 ] || exit 2; expected_version=$1; expected_hash=$2; expected_size=$3; lock_update;;
   *) exit 2;;
 esac
+# Prefer IPv4 on handheld networks with broken AAAA resolution.
+# Retry normally only for address/connection timeouts; keep TLS verification.
+fetch_https(){
+  if curl -4 "$@"; then return 0; else rc=$?; fi
+  case "$rc" in 6|7|28) curl "$@";; *) return "$rc";; esac
+}
 for tool in curl sha256sum tar grep awk cmp; do command -v "$tool" >/dev/null || exit 2; done
 manifest=$(mktemp "$ROOT/.manifest.XXXXXX")
-curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 8 --max-filesize 4096 -o "$manifest" "$BASE/release.tsv"
+fetch_https --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 8 --max-filesize 4096 -o "$manifest" "$BASE/release.tsv"
 [ "$(wc -c < "$manifest" | tr -d ' ')" -le 4096 ] || exit 2
 [ "$(sed -n '1p' "$manifest")" = "$(printf 'ANBERHUB-RELEASE\t1')" ] || exit 2
 awk -F '\t' 'NR==2 && NF==3 {ok=1} END{exit !(NR==2&&ok)}' "$manifest" || exit 2
@@ -86,7 +92,7 @@ if [ -e "$target" ] || [ -L "$target" ]; then
 fi
 [ ! -L "$ROOT/previous" ] || exit 3
 archive=$(mktemp "$ROOT/.release.XXXXXX")
-curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 90 --max-filesize "$size" -o "$archive" "$BASE/anberhub-$version.tar.gz"
+fetch_https --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 90 --max-filesize "$size" -o "$archive" "$BASE/anberhub-$version.tar.gz"
 [ "$(wc -c < "$archive" | tr -d ' ')" = "$size" ] || exit 5
 [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$hash" ] || exit 5
 [ "$(tar -tzf "$archive" | LC_ALL=C sort)" = "$(printf 'anberhub\ncatalog.tsv\nmanage.sh')" ] || exit 5

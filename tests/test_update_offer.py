@@ -24,6 +24,44 @@ class UpdateOfferTest(unittest.TestCase):
             custom=b'#!/bin/sh\n# user modified script\nexit 0\n';updater.write_bytes(custom)
             r=subprocess.run(['sh',manager,'update-check',app],env=env,capture_output=True)
             self.assertNotEqual(r.returncode,0);self.assertEqual(updater.read_bytes(),custom);self.assertEqual(log.read_bytes(),before)
+    def test_ipv4_fallback_tls_and_previous_prompt_migration(self):
+        with tempfile.TemporaryDirectory() as name:
+            d=pathlib.Path(name);app=d/'anberhub';app.mkdir();(app/'versions').mkdir()
+            (app/'current').write_text('0.2.8\n')
+            updater=app/'update.sh'
+            fixed=(ROOT/'device/update.sh').read_bytes()
+            start=fixed.index(b'# Prefer IPv4 on handheld')
+            end=fixed.index(b'for tool in curl sha256sum',start)
+            old=(fixed[:start]+fixed[end:]).replace(b'fetch_https --fail',b'curl --fail')
+            self.assertEqual(hashlib.sha256(old).hexdigest(),'968edda6907ff6fe45acfbde172ba40e7d32de98d33ec759a6e928c2573f76cf')
+            updater.write_bytes(old)
+            manager=d/'manage.sh';manager.write_bytes(build_manager())
+            bindir=d/'bin';bindir.mkdir();curl=bindir/'curl'
+            curl.write_text(r'''#!/bin/sh
+set -eu
+family=normal
+while [ "$#" -gt 0 ]; do
+ case "$1" in -4) family=ipv4;; -o) out="$2";shift;; esac
+ shift
+done
+printf '%s\n' "$family" >> "$LOG"
+if [ "$family" = ipv4 ] && [ "$FAIL_CODE" -ne 0 ]; then exit "$FAIL_CODE"; fi
+cp "$MANIFEST" "$out"
+''');curl.chmod(0o755)
+            m=d/'release.tsv';m.write_text('ANBERHUB-RELEASE\t1\n0.1.8\t'+'0'*64+'\t200\n')
+            log=d/'log';env={**os.environ,'PATH':str(bindir)+':'+os.environ['PATH'],'LOG':str(log),'MANIFEST':str(m),'FAIL_CODE':'28'}
+            r=subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True,capture_output=True,text=True)
+            self.assertEqual(r.stdout,'')
+            self.assertEqual(log.read_text().splitlines(),['ipv4','normal'])
+            self.assertEqual(updater.read_bytes(),fixed)
+            self.assertEqual((app/'update.sh.before-network').read_bytes(),old)
+            self.assertEqual((app/'current').read_text(),'0.2.8\n')
+            log.write_text('');env['FAIL_CODE']='60'
+            r=subprocess.run(['sh',manager,'update-check-manual',app],env=env,capture_output=True,text=True)
+            self.assertEqual(r.returncode,60);self.assertEqual(log.read_text().splitlines(),['ipv4'])
+            log.write_text('');env['FAIL_CODE']='0'
+            r=subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True,capture_output=True,text=True)
+            self.assertEqual(log.read_text().splitlines(),['ipv4'])
     @unittest.skipUnless(shutil.which('c++'),'compiler unavailable')
     def test_cpp_strict_offer_parser(self):
         with tempfile.TemporaryDirectory() as name:
@@ -40,6 +78,7 @@ int main(){
  assert(!app_update::parse(good+"extra\n"));
  assert(!app_update::parse(h+"0.2.7\t../bad\t"+hash+"\t1000\n"));
  assert(!app_update::parse(h+"0.2.7\t0.2.8\t"+hash+"\t20971521\n"));
+ assert(app_update::errorMessage(28).find("timeout")!=std::string::npos);
 }
 ''')
             subprocess.run(['c++','-std=c++17','-I',str(ROOT/'src'),str(p),'-o',str(d/'check')],check=True)
