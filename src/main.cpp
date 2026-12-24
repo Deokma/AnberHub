@@ -19,6 +19,8 @@
 #include "artwork.hpp"
 #include "local_hub.hpp"
 #include "link_request.hpp"
+#include "store_status.hpp"
+#include "custom_sources.hpp"
 #include <memory>
 namespace fs=std::filesystem;
 struct Entry {std::string id,source,title,kind,status,compat,size,checksum,package,url,info;};
@@ -97,8 +99,8 @@ static pid_t spawn(const std::vector<std::string>& args){
     return rc==0?pid:0;
 }
 int main(int argc,char**argv){
-    fs::path catalog="catalog.tsv",autoinstall,manager="./manage.sh";std::string screenshot,initialSource,artFixture;bool windowed=false,check=false,returned=false,hubError=false,checkHub=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--catalog"&&i+1<argc)catalog=argv[++i];else if(a=="--autoinstall"&&i+1<argc)autoinstall=argv[++i];else if(a=="--manager"&&i+1<argc)manager=argv[++i];else if(a=="--screenshot"&&i+1<argc){screenshot=argv[++i];windowed=true;}else if(a=="--artwork-file"&&i+1<argc)artFixture=argv[++i];else if(a=="--source"&&i+1<argc)initialSource=argv[++i];else if(a=="--returned-from-hub")returned=true;else if(a=="--hub-error"){returned=true;hubError=true;}else if(a=="--check-oldbits-hub")checkHub=true;else if(a=="--windowed")windowed=true;else if(a=="--check-catalog")check=true;else{std::cerr<<"Unknown option\n";return 2;}}
+    fs::path catalog="catalog.tsv",autoinstall,manager="./manage.sh";std::string screenshot,initialSource,artFixture,initialSelected;bool windowed=false,check=false,returned=false,hubError=false,checkHub=false;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--catalog"&&i+1<argc)catalog=argv[++i];else if(a=="--autoinstall"&&i+1<argc)autoinstall=argv[++i];else if(a=="--manager"&&i+1<argc)manager=argv[++i];else if(a=="--screenshot"&&i+1<argc){screenshot=argv[++i];windowed=true;}else if(a=="--artwork-file"&&i+1<argc)artFixture=argv[++i];else if(a=="--source"&&i+1<argc)initialSource=argv[++i];else if(a=="--selected-id"&&i+1<argc)initialSelected=argv[++i];else if(a=="--returned-from-hub")returned=true;else if(a=="--hub-error"){returned=true;hubError=true;}else if(a=="--check-oldbits-hub")checkHub=true;else if(a=="--windowed")windowed=true;else if(a=="--check-catalog")check=true;else{std::cerr<<"Unknown option\n";return 2;}}
     std::vector<Entry> entries;try{entries=readCatalog(catalog);}catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}
     if(!artFixture.empty()&&screenshot.empty()){std::cerr<<"--artwork-file requires --screenshot\n";return 2;}
     if(checkHub){auto path=localhub::find(catalog);std::cout<<(path.empty()?"Local Hub not found":path.string())<<"\n";return path.empty()?1:0;}
@@ -113,18 +115,72 @@ int main(int argc,char**argv){
     else if(!artFixture.empty()){auto im=artwork::decode(artFixture);if(!im.w){std::cerr<<"Invalid artwork fixture\n";return 3;}art.set(r,im,0);}
     std::vector<size_t> visible;int source=sourceIndex(initialSource),selected=0,top=0;aero::SelectionMotion motion;int lastTop=-1,lastSource=-1;bool ready=false,running=true,confirm=false;std::string query,notice,detailId;Uint32 detailStart=0;pid_t job=0;int mode=0;
     auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(!inSection(e,source))continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&asciiUpper(e.title).find(asciiUpper(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
-    fs::path hub=localhub::find(catalog);bool openHub=false;
+    fs::path hub=localhub::find(catalog);bool openHub=false;std::string hubSelection,hubReturnSection;
     if(returned)notice=hubError?"OldBits Hub closed with an error":"Returned from OldBits Hub";
-    filter();SDL_StartTextInput();if(screenshot.empty()&&!returned&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
+    filter();if(!initialSelected.empty())for(size_t i=0;i<visible.size();i++)if(entries[visible[i]].id==initialSelected){selected=int(i);top=std::max(0,selected-8);break;}SDL_StartTextInput();if(screenshot.empty()&&!returned&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
     const auto linkDir=catalog.parent_path();
+    const auto phaseFile=linkDir/".anberhub-install-state";
+    const auto storeFile=linkDir/".store-status";
+    auto installing=[&](){if(job>0&&mode==5){auto st=owned_store::read(storeFile);return st&&st->mode=="installing";}if(job<=0||mode!=2)return false;std::ifstream in(phaseFile);std::string phase;return bool(std::getline(in,phase))&&phase=="installing";};
+    std::string installKind;
     const auto sonicDir=sonicInstall(catalog);
     auto sonicUpdate=[&](const Entry& e){return sonicR12(e)&&!sonicDir.empty();};
     auto linkReq=handheld_link::request(linkDir);
     std::optional<handheld_link::Status> linkStat;
-    std::string linkPromptId;Uint32 linkLastPoll=0;bool linkPoll=true;
+    std::string linkPromptId,storePromptId,customId,customUrl,customMessage,customProvider;int storeChoice=0,customRow=0,keyIndex=0,customEditMode=0;bool customEdit=false;
+    const std::string urlKeys="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_~:/%+";
+    auto customList=custom_sources::load(linkDir);Uint32 linkLastPoll=0;bool linkPoll=true;
     auto canLink=[](const Entry& e){return e.source=="PortMaster"&&handheld_link::supported(e.id);};
     auto linkActive=[&](){return linkReq&&(!linkStat||linkStat->state=="awaiting"||linkStat->state=="working");};
+    auto startStore=[&](const std::string& id,const std::string& provider,const std::string& url=std::string{}){
+        if(autoinstall.empty()){notice="Install PortMaster first";return;}
+        std::error_code ec;if(fs::is_regular_file(storeFile,ec)&&!fs::is_symlink(storeFile,ec))fs::remove(storeFile,ec);
+        std::vector<std::string> args{"/bin/sh",manager.string(),"store",provider,linkDir.string(),autoinstall.parent_path().string(),id};
+        if(provider=="custom")args.push_back(url);job=spawn(args);mode=5;notice=job>0?"Preparing own game files...":"Cannot start store helper";
+    };
     auto perform=[&](int action){
+        if(!customId.empty()){
+            if(!customList){if(action==6)customId.clear();return;}
+            auto& urls=(*customList)[customId];int n=int(urls.size());
+            if(customEdit){
+                if(action==6){customEdit=false;customMessage.clear();return;}
+                if(action==0)keyIndex=(keyIndex+int(urlKeys.size())-12)%int(urlKeys.size());
+                if(action==1)keyIndex=(keyIndex+12)%int(urlKeys.size());
+                if(action==9)keyIndex=(keyIndex+int(urlKeys.size())-1)%int(urlKeys.size());
+                if(action==4)keyIndex=(keyIndex+1)%int(urlKeys.size());
+                if(action==5&&customUrl.size()<512)customUrl+=urlKeys[keyIndex];
+                if(action==8&&!customUrl.empty())customUrl.pop_back();
+                if(action==7){
+                    if(customEditMode==2){if(!custom_sources::id_ok(customUrl)){customMessage="Use the ID in sources.json";return;}customProvider=customUrl;customEditMode=3;customUrl="https://";keyIndex=0;customMessage.clear();return;}
+                    if(customEditMode==4){if(customUrl!="local"&&!custom_sources::url_ok(customUrl)){customMessage="Enter HTTPS JSON address or local";return;}startStore(customId,"config",customUrl);customEdit=false;customId.clear();return;}
+                    if(!custom_sources::url_ok(customUrl)&&!(customEditMode==3&&customUrl=="auto")){customMessage="Enter HTTPS URL or auto for parser";return;}
+                    if(customEditMode==3)customUrl="parser:"+customProvider+"|"+customUrl;
+                    if(n>=5||std::find(urls.begin(),urls.end(),customUrl)!=urls.end()){customMessage="Source already saved or list full";return;}
+                    urls.push_back(customUrl);if(!custom_sources::save(linkDir,*customList)){urls.pop_back();customMessage="Could not save your source";return;}
+                    customRow=n;customEdit=false;customMessage="Source saved. A downloads.";
+                }return;
+            }
+            if(action==6){customId.clear();customMessage.clear();return;}
+            if(action==0)customRow=std::max(0,customRow-1);
+            if(action==1)customRow=std::min(n+(n<5?2:0),customRow+1);
+            if(action==8&&customRow<n){auto old=urls;urls.erase(urls.begin()+customRow);if(!custom_sources::save(linkDir,*customList)){urls=std::move(old);customMessage="Could not remove source";}else customMessage="Source removed; game files kept";return;}
+            if(action!=5)return;
+            if(customRow>=n){
+                customEdit=true;customEditMode=customRow==n&&n<5?1:customRow==n+1&&n<5?2:4;
+                customUrl=customEditMode==2?"":customEditMode==4?"local":"https://";keyIndex=0;customMessage.clear();return;}
+            startStore(customId,urls[customRow].rfind("parser:",0)==0?"parser":"custom",urls[customRow]);customId.clear();return;
+        }
+        if(!storePromptId.empty()){
+            if(action==6){storePromptId.clear();return;}
+            if(action==0||action==9)storeChoice=(storeChoice+3)%4;
+            if(action==1||action==4)storeChoice=(storeChoice+1)%4;
+            if(action!=5)return;
+            if(storeChoice==2){linkPromptId=storePromptId;storePromptId.clear();return;}
+            if(storeChoice==3){customId=storePromptId;storePromptId.clear();customRow=0;customMessage.clear();customList=custom_sources::load(linkDir);return;}
+            if(storeChoice==0&&!owned_store::steam(storePromptId)){storeChoice=1;return;}
+            startStore(storePromptId,storeChoice==0?"steam":"local");storePromptId.clear();return;
+        }
+        if(job>0&&mode==5&&action!=6)return;
         if(!linkPromptId.empty()){
             if(action==6){linkPromptId.clear();return;}
             if(action!=5)return;
@@ -134,16 +190,16 @@ int main(int argc,char**argv){
             else notice="Cannot save Link request. Check SD card and free space.";
             linkPromptId.clear();return;
         }
-        if(confirm){if(action==5&&!visible.empty()){auto&e=entries[visible[selected]];if(obReleased(e)||obEarly(e)){hub=localhub::find(catalog);if(!hub.empty()){openHub=true;running=false;}else notice="OldBits Hub not found";confirm=false;return;}if(sonicUpdate(e)){job=spawn({"/bin/sh",manager.string(),"sonic-update",sonicDir.string()});mode=4;notice=job>0?"Updating Sonic DX R12 test build...":"Cannot start update";confirm=false;return;}bool mine=ownDownload(e);auto dest=mine?(catalog.parent_path()/"downloads"):autoinstall;job=spawn({"/bin/sh",manager.string(),mine?"own":"queue",dest.string(),e.package,e.url,e.size,e.checksum});mode=mine?3:2;notice=job>0?"Downloading official package...":"Cannot start downloader";}confirm=false;return;}
-        if(action==6){if(job>0){kill(-job,SIGTERM);notice="Cancelling current operation...";return;}running=false;return;}
+        if(confirm){if(action==5&&!visible.empty()){auto&e=entries[visible[selected]];if(obReleased(e)||obEarly(e)){hub=localhub::find(catalog);if(!hub.empty()){hubSelection=e.id;hubReturnSection=obEarly(e)?"OldBitsEarly":"OldBits";openHub=true;running=false;}else notice="OldBits Hub not found";confirm=false;return;}if(sonicUpdate(e)){job=spawn({"/bin/sh",manager.string(),"sonic-update",sonicDir.string()});mode=4;notice=job>0?"Updating Sonic DX R12 test build...":"Cannot start update";confirm=false;return;}bool mine=ownDownload(e);auto dest=mine?(catalog.parent_path()/"downloads"):autoinstall;job=spawn({"/bin/sh",manager.string(),mine?"own":"install",dest.string(),e.package,e.url,e.size,e.checksum,phaseFile.string()});mode=mine?3:2;installKind=e.kind;notice=job>0?"Downloading official package...":"Cannot start downloader";}confirm=false;return;}
+        if(action==6){if(job>0){if(installing()){notice="Installing with PortMaster - please wait";return;}kill(-job,SIGTERM);notice="Cancelling current operation...";return;}running=false;return;}
         if(action==0&&selected>0)--selected;
         if(action==1&&selected+1<static_cast<int>(visible.size()))++selected;
         if(action==2){selected=std::max(0,selected-9);}
         if(action==3){selected=std::min(std::max(0,static_cast<int>(visible.size())-1),selected+9);}
         if(action==4){source=(source+1)%6;ready=false;filter();}if(action==9){source=(source+5)%6;ready=false;filter();}
-        if(action==8 && !visible.empty() && canLink(entries[visible[selected]])){
+        if(action==8 && !job && !visible.empty() && canLink(entries[visible[selected]])){
             const auto& id=entries[visible[selected]].id;
-            linkPromptId=id;return;
+            storePromptId=id;storeChoice=owned_store::steam(id)?0:1;return;
         }
         if(action==8||action==10){ready=!ready;filter();}
         if(action==7&&!job){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;notice=job>0?"Refreshing catalogue...":"Cannot start refresh";}
@@ -151,12 +207,12 @@ int main(int argc,char**argv){
         if(selected<top)top=selected;if(selected>=top+9)top=selected-8;
     };
     while(running){
-        SDL_Event ev;while(SDL_PollEvent(&ev)){if(ev.type==SDL_QUIT)running=false;
-            if(ev.type==SDL_TEXTINPUT&&!confirm&&linkPromptId.empty()){query+=ev.text.text;filter();}
-            if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(!confirm&&linkPromptId.empty()&&!query.empty()){query.pop_back();filter();}break;default:break;}}
+        SDL_Event ev;while(SDL_PollEvent(&ev)){if(ev.type==SDL_QUIT){if(installing())notice="Installing with PortMaster - please wait";else running=false;}
+            if(ev.type==SDL_TEXTINPUT){if(customEdit){for(const char* c=ev.text.text;*c&&customUrl.size()<512;++c)if(urlKeys.find(*c)!=std::string::npos)customUrl+=*c;}else if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()){query+=ev.text.text;filter();}}
+            if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(customEdit){if(!customUrl.empty())customUrl.pop_back();break;}if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&!query.empty()){query.pop_back();filter();}break;default:break;}}
             if(ev.type==SDL_CONTROLLERBUTTONDOWN){switch(ev.cbutton.button){case SDL_CONTROLLER_BUTTON_DPAD_UP:perform(0);break;case SDL_CONTROLLER_BUTTON_DPAD_DOWN:perform(1);break;case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:perform(2);break;case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:perform(3);break;case SDL_CONTROLLER_BUTTON_X:case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:perform(4);break;case SDL_CONTROLLER_BUTTON_DPAD_LEFT:perform(9);break;case SDL_CONTROLLER_BUTTON_A:perform(5);break;case SDL_CONTROLLER_BUTTON_B:perform(6);break;case SDL_CONTROLLER_BUTTON_START:perform(7);break;case SDL_CONTROLLER_BUTTON_Y:perform(8);break;case SDL_CONTROLLER_BUTTON_BACK:perform(10);break;default:break;}}
         }
-        if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==4?"Sonic DX R12 ready; old binary saved":mode==3?"Package saved to downloads":"Package queued for PortMaster";else if(WIFEXITED(status)){
+        if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(mode==5){auto st=owned_store::read(storeFile);notice=st&&!st->detail.empty()?st->detail:ok?"Game files verified":"Store operation failed";}else if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==4?"Sonic DX R12 ready; old binary saved":mode==3?"Package saved to downloads":(installKind=="Ready to run"?"Port installed - find it in Ports":"Port installed - add your own game files");else if(WIFEXITED(status)){
             switch(WEXITSTATUS(status)){
               case 2:notice="Invalid install path or package metadata";break;
               case 3:notice="Existing file or backup differs; kept untouched";break;
@@ -165,10 +221,14 @@ int main(int argc,char**argv){
               case 6:notice=mode==4?"Unknown Sonic build; manual install required":"Network name lookup failed";break;
               case 7:notice="Cannot write to SD card; check permissions";break;
               case 10:notice="HTTPS download failed; check Wi-Fi and clock";break;
+              case 11:notice="Package queued; open PortMaster to install";break;
+              case 12:notice="PortMaster install failed; verified ZIP kept";break;
+              case 13:notice="Installed, but queued ZIP cleanup failed";break;
               case 130:notice="Operation cancelled; previous data kept";break;
               default:notice="Operation failed (code "+std::to_string(WEXITSTATUS(status))+"); previous data kept";
             }
         }else notice="Operation cancelled or interrupted";mode=0;}}
+        if(installing())notice="Installing with official PortMaster - please wait";
         Uint32 now=SDL_GetTicks();
         if(linkReq&&(linkPoll||now-linkLastPoll>=1000)){
             if(auto st=handheld_link::status(linkDir,*linkReq))linkStat=std::move(st);
@@ -208,37 +268,68 @@ int main(int argc,char**argv){
                 int y=234;auto lines=wrap(e.title,28);for(size_t i=0;i<std::min<size_t>(lines.size(),3);i++){label(r,x,y,lines[i],2,ink,28);y+=16;}
                 y=std::max(y+5,285);for(const auto&line:{e.status+"  /  "+e.kind,e.compat}){for(auto&t2:wrap(line,39)){if(y>343)break;label(r,x,y,t2,1,quiet,39);y+=14;}}
             }
-            if(installable(e)&&!autoinstall.empty())label(r,370,356,"A: QUEUE PACKAGE",2,linkBlue,20);
+            if(installable(e)&&!autoinstall.empty())label(r,370,356,"A: INSTALL PORT",2,linkBlue,20);
             else if(sonicUpdate(e))label(r,370,356,"A: UPDATE R12 TEST",2,linkBlue,22);
             else if(ownDownload(e))label(r,370,356,"A: DOWNLOAD ZIP",2,linkBlue,20);
             else if(obFuture(e))label(r,370,356,"NOT RELEASED YET",2,quiet,22);
-            else if(e.source=="OldBits")label(r,370,356,hub.empty()?"HUB NOT INSTALLED":"A: OPEN LOCAL HUB",2,hub.empty()?quiet:linkBlue,22);
+            else if(e.source=="OldBits")label(r,370,356,hub.empty()?"HUB NOT INSTALLED":"A: OPEN OLDBITS HUB",2,hub.empty()?quiet:linkBlue,22);
             else label(r,370,356,"INFORMATION ONLY",2,quiet,20);
             if(canLink(e)){
                 bool active=linkReq&&linkReq->id==e.id;
-                label(r,370,377,active?(linkStat?handheld_link::describe(*linkStat):"Link: waiting for PC"):"Y: Get own files from PC",1,linkBlue,39);
+                label(r,370,377,active?(linkStat?handheld_link::describe(*linkStat):"Link: waiting for PC"):"Y: Get your own game files",1,linkBlue,39);
             }
         }else label(r,26,125,"NO MATCHING GAMES",2,quiet);
         bool showLink=!visible.empty()&&canLink(entries[visible[selected]]);
-        aero::divider(r,12,407,616);label(r,14,418,notice.empty()?(showLink?"Y LINK   SELECT READY   A PORT PACKAGE":"B BACK   X SOURCE   Y READY   START REFRESH"):notice,1,notice.empty()?light:accent,100);
-        aero::windowPanel(r,12,433,616,40,true);label(r,24,436,"D-pad: Select / Source     LB/RB: Page     A: Select",1,ink,76);label(r,24,452,showLink?"Y/F6: Link   Select/F7: Ready   Start: Refresh   B: Back":"X: Source     Y: Ready     Start: Refresh     B: Back",1,quiet,76);
-        if(confirm){aero::modal(r,50,157,540,155);bool external=!visible.empty()&&entries[visible[selected]].source=="OldBits";bool sonic=!visible.empty()&&sonicUpdate(entries[visible[selected]]);label(r,68,176,sonic?"UPDATE SONIC DX TO R12 TEST?":external?"OPEN INSTALLED OLDBITS HUB?":!visible.empty()&&ownDownload(entries[visible[selected]])?"DOWNLOAD DEOKMA PORT ZIP?":"QUEUE OFFICIAL PORT PACKAGE?",2,light);label(r,68,212,"A CONFIRM   B CANCEL",2,accent);label(r,68,254,sonic?("TARGET: "+sonicDir.filename().string()+"; SAVES UNCHANGED."):external?"EXTERNAL APP; RETURN TO ANBERHUB ON EXIT.":!visible.empty()&&ownDownload(entries[visible[selected]])?"MANUAL INSTALL; GAME DATA NOT INCLUDED.":"PORTMASTER INSTALLS THE ZIP; GAME DATA NOT INCLUDED.",1,muted,85);}
+        aero::divider(r,12,407,616);label(r,14,418,notice.empty()?(showLink?"Y GAME FILES   SELECT READY   A PORT PACKAGE":"B BACK   X SOURCE   Y READY   START REFRESH"):notice,1,notice.empty()?light:accent,100);
+        aero::windowPanel(r,12,433,616,40,true);label(r,24,436,"D-pad: Select / Source     LB/RB: Page     A: Select",1,ink,76);label(r,24,452,showLink?"Y/F6: Game files   Select/F7: Ready   Start: Refresh   B: Back":"X: Source     Y: Ready     Start: Refresh     B: Back",1,quiet,76);
+        if(confirm){aero::modal(r,50,157,540,155);bool external=!visible.empty()&&entries[visible[selected]].source=="OldBits";bool sonic=!visible.empty()&&sonicUpdate(entries[visible[selected]]);label(r,68,176,sonic?"UPDATE SONIC DX TO R12 TEST?":external?"OPEN INSTALLED OLDBITS HUB?":!visible.empty()&&ownDownload(entries[visible[selected]])?"DOWNLOAD DEOKMA PORT ZIP?":"DOWNLOAD AND INSTALL PORT?",2,light);label(r,68,212,"A CONFIRM   B CANCEL",2,accent);label(r,68,254,sonic?("TARGET: "+sonicDir.filename().string()+"; SAVES UNCHANGED."):external?"EXTERNAL APP; RETURN TO ANBERHUB ON EXIT.":!visible.empty()&&ownDownload(entries[visible[selected]])?"MANUAL INSTALL; GAME DATA NOT INCLUDED.":"OFFICIAL INSTALLER; YOUR GAME FILES MAY BE REQUIRED.",1,muted,85);}
+        if(!storePromptId.empty()){
+            aero::modal(r,50,86,540,310);label(r,68,104,"GET YOUR GAME FILES",2,light);
+            auto it=std::find_if(entries.begin(),entries.end(),[&](const Entry&e){return e.id==storePromptId;});
+            label(r,68,131,it==entries.end()?storePromptId:it->title,2,accent,44);
+            const char* names[]={"Steam - scan QR on your phone","Local files - GOG or your backups","Windows Link - optional","My sources - HTTPS ZIP"};
+            for(int i=0;i<4;i++){int y=164+i*40;if(i==storeChoice)aero::explorerSelection(r,64,y-4,510,35,1.f);label(r,77,y,names[i],2,i==storeChoice?ink:(i==0&&!owned_store::steam(storePromptId)?muted:light),44);}
+            label(r,68,342,"Install the port first. Only your original files.",1,muted,80);label(r,68,365,"UP/DOWN SELECT   A CONFIRM   B BACK",2,accent);
+        }
+        if(!customId.empty()){
+            aero::modal(r,38,53,564,382);label(r,58,70,customEdit?(customEditMode==2?"PARSER CONFIG ID":customEditMode==3?"GAME PAGE URL":customEditMode==4?"IMPORT JSON CONFIG":"ENTER YOUR HTTPS SOURCE"):"MY DOWNLOAD SOURCES",2,light);
+            if(customEdit){
+                label(r,58,97,customEditMode==2?"Enter ID from sources.json. START continues.":customEditMode==3?"HTTPS game page or auto (URL template).":customEditMode==4?"local = sources.import.json; or HTTPS JSON file.":"Direct ZIP containing your own original game files",1,muted,80);
+                aero::windowPanel(r,57,116,526,51,true);auto shown=customUrl.size()>72?customUrl.substr(customUrl.size()-72):customUrl;label(r,66,128,shown,1,ink,76);
+                for(int i=0;i<int(urlKeys.size());++i){int x=59+i%12*43,y=181+i/12*30;if(i==keyIndex)aero::explorerSelection(r,x,y,40,28,1.f);label(r,x+13,y+4,std::string(1,urlKeys[i]),2,i==keyIndex?ink:light);}
+                label(r,58,374,customMessage.empty()?"A TYPE  Y ERASE  START SAVE  B CANCEL":customMessage,1,accent,80);
+                label(r,58,398,"USB keyboard also works. F5 saves, Backspace erases.",1,muted,85);
+            }else if(!customList){label(r,58,125,"Invalid source list. B back; existing file kept.",1,muted,85);}
+            else{auto& urls=(*customList)[customId];label(r,58,98,"Saved links for this game (up to five)",1,muted);int n=int(urls.size());for(int i=0;i<=n+(n<5?2:0);++i){int y=120+i*30;if(i==customRow)aero::explorerSelection(r,55,y-3,530,28,1.f);label(r,66,y,i<n?urls[i]:n<5&&i==n?"+ Direct HTTPS ZIP":n<5&&i==n+1?"+ JSON parser source":"Import JSON file",1,i==customRow?ink:light,77);}label(r,58,366,customMessage.empty()?"A DOWNLOAD / ADD   Y REMOVE LINK   B BACK":customMessage,1,accent,85);label(r,58,390,"Use only archives you own or may download.",1,muted,85);}
+        }
+        if(job>0&&mode==5){
+            aero::modal(r,44,68,552,355);auto st=owned_store::read(storeFile);
+            label(r,64,86,"ON-DEVICE GAME FILES",2,light);
+            if(st){label(r,64,116,st->detail,1,accent,85);
+                if(st->mode=="qr"&&!st->qr.empty()){
+                    const int n=int(st->qr.size()),scale=std::max(2,240/n),side=n*scale,x=(640-side)/2,y=137;
+                    SDL_Rect bg{x-4,y-4,side+8,side+8};SDL_SetRenderDrawColor(r,255,255,255,255);SDL_RenderFillRect(r,&bg);
+                    SDL_SetRenderDrawColor(r,0,0,0,255);for(int row=0;row<n;row++)for(int col=0;col<n;col++)if(st->qr[row][col]=='1'){SDL_Rect q{x+col*scale,y+row*scale,scale,scale};SDL_RenderFillRect(r,&q);}
+                    label(r,64,389,"Steam mobile app: approve your own sign-in.",1,light,80);
+                }else{label(r,64,174,"Working on the handheld. No Windows app.",1,light,78);label(r,64,206,st->mode=="installing"?"Do not power off while installing.":"B cancels; existing game files are kept.",1,muted,80);}
+            }else label(r,64,130,"Starting local store helper...",1,muted,80);
+        }
         if(!linkPromptId.empty()){
             aero::modal(r,50,154,540,168);label(r,68,170,linkActive()?"REPLACE ACTIVE LINK REQUEST?":"REQUEST YOUR GAME FILES?",2,light);
             auto it=std::find_if(entries.begin(),entries.end(),[&](const Entry&e){return e.id==linkPromptId;});
             label(r,68,198,it==entries.end()?linkPromptId:it->title,2,accent,44);
             label(r,68,227,"On your PC: open AnberHub Link and approve the transfer.",1,muted,80);
-            label(r,68,249,linkActive()?"The old request stops when the PC sees the replacement.":"Uses your own files. Install the PortMaster package separately.",1,muted,85);
+            label(r,68,249,linkActive()?"The old request stops when the PC sees the replacement.":"Uses your own files. Install the port with A first.",1,muted,85);
             label(r,68,283,"A CONFIRM   B BACK",2,accent);
         }
         if(!screenshot.empty()){SDL_Surface*s=SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888);if(s){SDL_RenderReadPixels(r,nullptr,SDL_PIXELFORMAT_ARGB8888,s->pixels,s->pitch);SDL_SaveBMP(s,screenshot.c_str());SDL_FreeSurface(s);}break;}
         SDL_RenderPresent(r);SDL_Delay(16);
     }
-    if(job>0){kill(-job,SIGTERM);waitpid(job,nullptr,0);}loader.reset();art.clear();coverart::release();hubfont::release();SDL_StopTextInput();if(pad)SDL_GameControllerClose(pad);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();
+    if(job>0){if(!installing())kill(-job,SIGTERM);waitpid(job,nullptr,0);}loader.reset();art.clear();coverart::release();hubfont::release();SDL_StopTextInput();if(pad)SDL_GameControllerClose(pad);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();
     if(openHub){
         int rc=localhub::open(hub);
         std::vector<std::string> args{argv[0],"--catalog",catalog.string(),"--manager",manager.string(),
-            "--autoinstall",autoinstall.string(),"--source",source==3?"OldBitsEarly":"OldBits",rc==0?"--returned-from-hub":"--hub-error"};
+            "--autoinstall",autoinstall.string(),"--source",hubReturnSection,"--selected-id",hubSelection,rc==0?"--returned-from-hub":"--hub-error"};
         if(windowed)args.emplace_back("--windowed");
         std::vector<char*> av;for(auto& x:args)av.push_back(x.data());av.push_back(nullptr);
         execv("/proc/self/exe",av.data());return 4;

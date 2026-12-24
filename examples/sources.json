@@ -1,0 +1,112 @@
+{
+  "sources": [
+    {
+      "platform_map": {
+        "PC": "pc",
+        "GB": "gb",
+        "GBA": "gba"
+      },
+      "max_hops": 8,
+      "follow_redirects": true,
+      "timeout": 20,
+      "headers": {
+        "User-Agent": "AnberHub/0.2.2"
+      },
+      "archive_patterns": [],
+      "inline_patterns": [],
+      "selectors": [],
+      "archive_selectors": [
+        {
+          "css": "a[href$=\".zip\"]",
+          "attr": "href"
+        }
+      ],
+      "id": "itch-homebrew",
+      "name": "itch.io - author direct links",
+      "base_url": "https://drludos.itch.io",
+      "allowed_hosts": [
+        "drludos.itch.io"
+      ],
+      "license_note": "Template only: author offers MIT source / CC-BY assets for DMG vs. Super Game Boy. Use only author-approved direct GET ZIP links; not purchases or JavaScript download pages.",
+      "game_url_template": "{base_url}/{game}"
+    },
+    {
+      "platform_map": {
+        "PC": "pc",
+        "GB": "gb",
+        "GBA": "gba"
+      },
+      "max_hops": 8,
+      "follow_redirects": true,
+      "timeout": 20,
+      "headers": {
+        "User-Agent": "AnberHub/0.2.2"
+      },
+      "archive_patterns": [],
+      "inline_patterns": [],
+      "selectors": [
+        {
+          "css": "include-fragment[src*=\"/expanded_assets/\"]",
+          "attr": "src"
+        }
+      ],
+      "archive_selectors": [
+        {
+          "css": "a[href$=\".zip\"]",
+          "attr": "href"
+        }
+      ],
+      "id": "github-public",
+      "name": "GitHub public releases",
+      "base_url": "https://github.com",
+      "allowed_hosts": [
+        "github.com",
+        "release-assets.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "codeload.github.com"
+      ],
+      "license_note": "Only public release assets with explicit redistribution/download permission; example GPL-3 repository mdsteele/big2small. Confirm asset license and compatibility.",
+      "game_url_template": "{base_url}/mdsteele/{game}/releases/latest"
+    },
+    {
+      "platform_map": {
+        "PC": "pc",
+        "GB": "gb",
+        "GBA": "gba"
+      },
+      "max_hops": 8,
+      "follow_redirects": true,
+      "timeout": 20,
+      "headers": {
+        "User-Agent": "AnberHub/0.2.2"
+      },
+      "archive_patterns": [],
+      "inline_patterns": [],
+      "selectors": [],
+      "archive_selectors": [
+        {
+          "css": "a[href$=\".zip\"]",
+          "attr": "href"
+        }
+      ],
+      "id": "archive-public-domain",
+      "name": "Internet Archive - explicit public domain",
+      "base_url": "https://archive.org",
+      "allowed_hosts": [
+        "archive.org"
+      ],
+      "license_note": "Only items independently confirmed to be public domain or CC0; this is a fail-closed template, not a catalog of ROMs. Add reviewed mirror hostname if required.",
+      "game_url_template": "{base_url}/details/{game}",
+      "required_license": {
+        "css": "a[rel=\"license\"]",
+        "attr": "href",
+        "values": [
+          "https://creativecommons.org/publicdomain/zero/1.0/",
+          "https://creativecommons.org/publicdomain/mark/1.0/",
+          "http://creativecommons.org/publicdomain/zero/1.0/",
+          "http://creativecommons.org/publicdomain/mark/1.0/"
+        ]
+      }
+    }
+  ]
+}

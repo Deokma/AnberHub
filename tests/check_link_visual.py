@@ -31,6 +31,19 @@ def main():
         assert 'Найдена · Steam' in app.game_buttons[app.active_id].cget('text')
         assert '\\n' not in app.game_buttons[app.active_id].cget('text')
         assert app.library_caption.get().startswith('Найдено: 1')
-        print('Visual recipe/plan, library discovery, transfer state, invalidation: PASS')
+        app.dashboard.show('library',animate=False)
+        app.library_item('pm:fallout2.zip',[('Steam',Path('D:/fixture-steam')),('GOG',Path('D:/fixture-gog'))],False)
+        app.set_library_filter('GOG')
+        assert app.game_buttons['pm:fallout2.zip'].grid_info() and not app.game_buttons['pm:stardewvalleymainline.zip'].grid_info()
+        app.choose_game_on_pc('pm:fallout2.zip')
+        assert app.source.get()==str(Path('D:/fixture-gog')) and app.dashboard.current=='transfer'
+        app.dashboard.show('settings',animate=False)
+        assert str(app.custom_password_entry.cget('state'))=='disabled'
+        app.standard_password.set(False);assert str(app.custom_password_entry.cget('state'))=='normal'
+        app.set_busy(True);assert str(app.custom_password_entry.cget('state'))=='disabled'
+        app.set_busy(False);assert str(app.custom_password_entry.cget('state'))=='normal'
+        app.dashboard.show('home',animate=False)
+        assert app.dashboard.current=='home' and app.game_images.keys()==app.game_buttons.keys()
+        print('Visual recipe/plan, libraries, navigation, transfer and settings: PASS')
     finally: root.destroy()
 if __name__=='__main__':main()

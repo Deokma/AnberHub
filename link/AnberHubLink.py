@@ -17,6 +17,7 @@ import link_core as core
 import link_mailbox
 from aero import Aero
 from transfer_view import TransferView
+from nxe import Dashboard
 
 
 def mib(byte_count):
@@ -304,6 +305,8 @@ class App:
         self.sources = {}
         self.library_scanning=False
         self.library_state={}
+        self.library_hits={}
+        self.library_filter="all"
         self.user_selected=False
         self.auto_scan=profile_store is _DEFAULT_STORE
         self.handled = set()
@@ -351,45 +354,16 @@ class App:
     def _layout(self):
         self.aero=Aero(self.root)
         self.aero.header(self.root).pack(fill='x')
-        frame=ttk.Frame(self.root,padding=(12,8));frame.pack(fill='both',expand=True)
-        body=ttk.Frame(frame);body.pack(fill='both',expand=True)
-
-        # The library remains a quick shortcut; the recommended path is to choose
-        # a game on the handheld rather than setting up file locations manually.
-        side_border,side=self.aero.panel(body,(10,7));side_border.pack(side='left',fill='y',padx=(0,10))
-        ttk.Label(side,text='Доступные игры',style='Section.TLabel').pack(anchor='w')
-        ttk.Label(side,text=f'Поддерживается: {len(self.ids)}',style='Muted.TLabel').pack(anchor='w',pady=(2,6))
-        self.scan_button=self.control(ttk.Button(side,text='Найти установленные игры',style='Primary.TButton',command=self.scan_library))
-        self.scan_button.pack(fill='x',pady=(0,6))
-        self.library_caption=tk.StringVar(value='На ПК ещё не проверено')
-        ttk.Label(side,textvariable=self.library_caption,style='Muted.TLabel',wraplength=205).pack(anchor='w',pady=(0,5))
-        scroll_box=ttk.Frame(side,style='Panel.TFrame');scroll_box.pack(fill='both',expand=True)
-        self.library_canvas=tk.Canvas(scroll_box,width=216,height=342,bg='#f7fbfd',highlightthickness=0)
-        scrollbar=ttk.Scrollbar(scroll_box,orient='vertical',command=self.library_canvas.yview)
-        self.library_canvas.configure(yscrollcommand=scrollbar.set)
-        self.library_canvas.pack(side='left',fill='both',expand=True);scrollbar.pack(side='right',fill='y')
-        list_frame=ttk.Frame(self.library_canvas,style='Panel.TFrame')
-        item_id=self.library_canvas.create_window((0,0),window=list_frame,anchor='nw')
-        list_frame.bind('<Configure>',lambda _:self.library_canvas.configure(scrollregion=self.library_canvas.bbox('all')))
-        self.library_canvas.bind('<Configure>',lambda e:self.library_canvas.itemconfigure(item_id,width=e.width))
-        self.game_buttons={}
-        for i,rid in enumerate(self.ids):
-            b=self.control(ttk.Button(list_frame,text=core.RECIPES[rid].title+'\nНе проверено',image=self.aero.icons[i%len(self.aero.icons)],
-                compound='left',width=21,style='Game.TButton',command=lambda rid=rid:self.choose_game_on_pc(rid)))
-            b.pack(fill='x',pady=2);self.game_buttons[rid]=b
-            b.bind('<MouseWheel>',lambda e:self.library_canvas.yview_scroll(-int(e.delta/120),'units'))
-        self.library_canvas.bind('<MouseWheel>',lambda e:self.library_canvas.yview_scroll(-int(e.delta/120),'units'))
-        ttk.Label(side,text='Только твои игровые файлы. Сохранения не меняются.',style='Muted.TLabel',wraplength=205).pack(anchor='w',pady=(6,0))
-        ttk.Label(side,text='Link 0.3 • простой режим',style='Muted.TLabel').pack(anchor='w',pady=(6,0))
-
-        self.transfer_view=TransferView(body,self.aero,core.RECIPES[self.active_id])
-        self.transfer_view.pack(side='right',fill='both',padx=(10,0))
-        work=ttk.Frame(body);work.pack(side='left',fill='both',expand=True)
-
-        dev_border,device=self.aero.panel(work);dev_border.pack(fill='x',pady=(0,5))
+        frame=ttk.Frame(self.root,padding=(18,10));frame.pack(fill='both',expand=True)
+        self.dashboard=Dashboard(frame,self.aero)
+        # Persistent status area stays available even when browsing other screens.
+        home=self.dashboard.pages['home'];library=self.dashboard.pages['library'];transfer=self.dashboard.pages['transfer'];settings=self.dashboard.pages['settings']
+        ttk.Label(settings,text='Настройки',style='Page.TLabel').pack(anchor='w',pady=(0,12))
+        settings_body=ttk.Frame(settings);settings_body.pack(fill='both',expand=True)
+        dev_border,device=self.aero.panel(settings_body,(18,15));dev_border.pack(side='left',fill='both',expand=True,padx=(0,12))
         device.columnconfigure(1,weight=1)
-        ttk.Label(device,text='1   Подключи Anbernic',style='Section.TLabel').grid(row=0,column=0,columnspan=3,sticky='w')
-        ttk.Label(device,text='Одна домашняя Wi-Fi сеть. Стандартные настройки muOS уже выбраны.',style='Muted.TLabel').grid(row=1,column=0,columnspan=3,sticky='w',pady=(1,5))
+        ttk.Label(device,text='Подключение к Anbernic',style='Section.TLabel').grid(row=0,column=0,columnspan=3,sticky='w')
+        ttk.Label(device,text='Одна домашняя Wi-Fi сеть. Стандартные настройки muOS уже выбраны.',style='Muted.TLabel',wraplength=390,justify='left').grid(row=1,column=0,columnspan=3,sticky='w',pady=(1,5))
         ttk.Label(device,text='Адрес консоли',style='Panel.TLabel').grid(row=2,column=0,sticky='w',padx=(0,8))
         self.control(ttk.Entry(device,textvariable=self.host)).grid(row=2,column=1,sticky='ew',pady=2)
         self.control(ttk.Button(device,text='Где найти?',style='Glass.TButton',command=self.connection_help)).grid(row=2,column=2,padx=(8,0),sticky='ew')
@@ -402,12 +376,61 @@ class App:
         def sync_storage(*_):
             if self.storage.get() in core.STORAGE:self.storage_choice.set(self.storage_names[core.STORAGE.index(self.storage.get())])
         self.storage.trace_add('write',sync_storage)
-        self.control(ttk.Button(device,text='Настройки…',style='Glass.TButton',command=self.advanced_dialog)).grid(row=3,column=2,padx=(8,0),sticky='ew')
         self.control(ttk.Checkbutton(device,text='Запомнить эту консоль',variable=self.remember,style='Panel.TCheckbutton'),
                      'normal' if self.store else 'disabled').grid(row=4,column=1,columnspan=2,sticky='w',pady=(2,0))
 
+        secure_border,secure=self.aero.panel(settings_body,(18,15));secure_border.pack(side='left',fill='both',expand=True)
+        secure.columnconfigure(1,weight=1)
+        ttk.Label(secure,text='Дополнительные параметры SFTP',style='Section.TLabel').grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,10))
+        ttk.Label(secure,text='Порт',style='Panel.TLabel').grid(row=1,column=0,sticky='w')
+        self.control(ttk.Entry(secure,textvariable=self.port,width=12)).grid(row=1,column=1,sticky='w',pady=4)
+        self.control(ttk.Checkbutton(secure,text='Стандартный пароль muOS',variable=self.standard_password,style='Panel.TCheckbutton')).grid(row=2,column=0,columnspan=2,sticky='w',pady=6)
+        ttk.Label(secure,text='Другой пароль',style='Panel.TLabel').grid(row=3,column=0,sticky='w')
+        self.custom_password_entry=self.control(ttk.Entry(secure,textvariable=self.password,show='•'))
+        self.custom_password_entry.grid(row=3,column=1,sticky='ew',pady=4)
+        self.standard_password.trace_add('write',lambda *_:self.refresh_password())
+        ttk.Label(secure,text='Пароль не сохраняется. Сверяй отпечаток ключа SFTP с доверенным источником.',style='Muted.TLabel',wraplength=405,justify='left').grid(row=4,column=0,columnspan=3,sticky='w',pady=(12,6))
+        self.control(ttk.Button(secure,text='Забыть привязку…',style='Glass.TButton',command=self.forget),'normal' if self.store else 'disabled').grid(row=5,column=0,columnspan=2,sticky='w')
+        ttk.Button(secure,text='Готово → Главная',style='Primary.TButton',command=lambda:self.dashboard.show('home')).grid(row=5,column=2,sticky='e')
+        bar=ttk.Frame(library);bar.pack(fill='x',pady=(0,12))
+        ttk.Label(bar,text='Мои игры',style='Page.TLabel').pack(side='left')
+        self.scan_button=self.control(ttk.Button(bar,text='Обновить библиотеку',style='Primary.TButton',command=self.scan_library));self.scan_button.pack(side='right')
+        self.library_caption=tk.StringVar(value='На ПК ещё не проверено')
+        ttk.Label(library,textvariable=self.library_caption,style='PageHint.TLabel').pack(anchor='w',pady=(0,10))
+        filters=ttk.Frame(library);filters.pack(fill='x',pady=(0,10))
+        self.filter_buttons={}
+        for key,title in [('all','Все поддерживаемые'),('Steam','Steam'),('GOG','GOG')]:
+            b=ttk.Button(filters,text=title,style='Selected.TButton' if key=='all' else 'Game.TButton',command=lambda k=key:self.set_library_filter(k))
+            b.pack(side='left',padx=(0,7));self.filter_buttons[key]=b
+        ttk.Label(filters,text='Steam и GOG показывают найденные установки',style='PageHint.TLabel').pack(side='right')
+        scroll_box=ttk.Frame(library);scroll_box.pack(fill='both',expand=True)
+        self.library_canvas=tk.Canvas(scroll_box,bg='#e0e9df',highlightthickness=0,height=420)
+        scrollbar=ttk.Scrollbar(scroll_box,orient='vertical',command=self.library_canvas.yview)
+        self.library_canvas.configure(yscrollcommand=scrollbar.set)
+        self.library_canvas.pack(side='left',fill='both',expand=True);scrollbar.pack(side='right',fill='y')
+        self.list_frame=ttk.Frame(self.library_canvas)
+        for col in range(3):self.list_frame.columnconfigure(col,weight=1,uniform='games')
+        item_id=self.library_canvas.create_window((0,0),window=self.list_frame,anchor='nw')
+        self.list_frame.bind('<Configure>',lambda _:self.library_canvas.configure(scrollregion=self.library_canvas.bbox('all')))
+        self.library_canvas.bind('<Configure>',lambda e:self.library_canvas.itemconfigure(item_id,width=e.width))
+        self.game_buttons={};self.game_images={}
+        for i,rid in enumerate(self.ids):
+            name=rid.removeprefix('pm:').removesuffix('.zip')+'.png'
+            try:pic=tk.PhotoImage(master=self.root,file=str(Path(__file__).resolve().parent/'artwork'/name))
+            except tk.TclError:pic=self.aero.icons[i%len(self.aero.icons)]
+            self.game_images[rid]=pic
+            b=self.control(ttk.Button(self.list_frame,text=core.RECIPES[rid].title+'\nНе проверено',image=pic,compound='top',style='GameTile.TButton',command=lambda rid=rid:self.choose_game_on_pc(rid)))
+            self.game_buttons[rid]=b;b.bind('<MouseWheel>',lambda e:self.library_canvas.yview_scroll(-int(e.delta/120),'units'))
+        self.library_canvas.bind('<MouseWheel>',lambda e:self.library_canvas.yview_scroll(-int(e.delta/120),'units'))
+        self.library_empty=ttk.Label(self.list_frame,text='Нет найденных установок в этом магазине.\nВыбери «Все поддерживаемые» или обнови библиотеку.',style='PageHint.TLabel',justify='center')
+        self.refresh_library_grid()
+        ttk.Label(transfer,text='Передача',style='Page.TLabel').pack(anchor='w',pady=(0,8))
+        body=ttk.Frame(transfer);body.pack(fill='both',expand=True)
+        self.transfer_view=TransferView(body,self.aero,core.RECIPES[self.active_id])
+        self.transfer_view.pack(side='right',fill='both',expand=True,padx=(12,0))
+        work=ttk.Frame(body);work.pack(side='left',fill='both',expand=True)
         mode_border,mode=self.aero.panel(work);mode_border.pack(fill='both',expand=True,pady=(0,5))
-        ttk.Label(mode,text='2   Где выбрать игру?',style='Section.TLabel').pack(anchor='w')
+        ttk.Label(mode,text='Где выбрать игру?',style='Section.TLabel').pack(anchor='w')
         opts=ttk.Frame(mode,style='Panel.TFrame');opts.pack(fill='x',pady=(5,6))
         self.mode_buttons={}
         self.mode_buttons['console']=self.control(ttk.Button(opts,text='На Anbernic (проще)',style='Selected.TButton',command=lambda:self.set_mode('console')))
@@ -434,26 +457,69 @@ class App:
                   style='Muted.TLabel',wraplength=510,justify='left').grid(row=3,column=0,columnspan=3,sticky='w',pady=(5,0))
 
         action_border,actions=self.aero.panel(work);action_border.pack(fill='x')
-        ttk.Label(actions,text='3   Перенеси файлы',style='Section.TLabel').pack(anchor='w')
+        ttk.Label(actions,text='Перенести файлы',style='Section.TLabel').pack(anchor='w')
         ttk.Label(actions,text='Сначала установи сам порт через PortMaster. В AnberHub нажми A на карточке игры.',
                   style='Muted.TLabel',wraplength=520,justify='left').pack(anchor='w',pady=(1,6))
         buttons=ttk.Frame(actions,style='Panel.TFrame');buttons.pack(fill='x')
         self.primary_button=self.control(ttk.Button(buttons,text='Начать установку',style='Primary.TButton',command=self.primary_action))
         self.primary_button.pack(side='left',fill='x',expand=True,padx=(0,8))
-        self.stop_button=ttk.Button(buttons,text='Остановить',style='Glass.TButton',command=self.stop,state='disabled');self.stop_button.pack(side='right')
         self.mode='console';self.set_mode('console')
 
-        status_border,status=self.aero.panel(frame,(12,5));status_border.pack(side='bottom',fill='x',pady=(6,0),before=body)
+        status_border,status=self.aero.panel(frame,(12,5));status_border.pack(side='bottom',fill='x',pady=(7,0))
         top=ttk.Frame(status,style='Panel.TFrame');top.pack(fill='x')
-        ttk.Label(top,text='Ход установки',style='Section.TLabel').pack(side='left')
+        ttk.Label(top,textvariable=self.status,style='Status.TLabel',wraplength=900,justify='left').pack(side='left',fill='x',expand=True)
         self.percent=tk.StringVar(value='0%')
+        self.stop_button=ttk.Button(top,text='Остановить',style='Glass.TButton',command=self.stop,state='disabled');self.stop_button.pack(side='right',padx=(12,0))
         ttk.Label(top,textvariable=self.percent,style='Section.TLabel').pack(side='right')
         self.bar=ttk.Progressbar(status,maximum=100,length=640);self.bar.pack(fill='x',pady=(3,3))
-        ttk.Label(status,textvariable=self.status,style='Status.TLabel',wraplength=1100,justify='left').pack(anchor='w',fill='x')
+
+        self._home_layout(home)
+        self.dashboard.pack(fill='both',expand=True)
+        self.dashboard.show('home',animate=False)
+        self.refresh_password()
+
+    def _home_layout(self,home):
+        ttk.Label(home,text='Главная',style='Page.TLabel').pack(anchor='w',pady=(0,12))
+        hero_border,hero=self.aero.panel(home,(20,12));hero_border.pack(fill='x',pady=(0,14))
+        self.dashboard.hero(hero).pack(side='left',padx=(0,24))
+        details=ttk.Frame(hero,style='Panel.TFrame');details.pack(side='left',fill='both',expand=True)
+        ttk.Label(details,text='Твоя консоль',style='Hero.TLabel').pack(anchor='w')
+        ttk.Label(details,textvariable=self.host,style='Section.TLabel').pack(anchor='w',pady=(8,2))
+        ttk.Label(details,textvariable=self.storage_choice,style='Muted.TLabel').pack(anchor='w')
+        ttk.Label(details,text='Подключение проверяется при запуске передачи.',style='Muted.TLabel').pack(anchor='w',pady=(2,10))
+        self.control(ttk.Button(details,text='Начать установку с консоли',style='Primary.TButton',command=self.start_from_home)).pack(anchor='w',pady=(0,7))
+        ttk.Button(details,text='Настроить подключение',style='Glass.TButton',command=lambda:self.dashboard.show('settings')).pack(anchor='w')
+        tiles=ttk.Frame(home);tiles.pack(fill='both',expand=True)
+        for i,(title,desc,mark,page) in enumerate((('МОИ ИГРЫ','Steam  /  GOG\nПоддерживаемые порты','▦','library'),('ПЕРЕДАЧА','ПК → Anbernic\nПроверка и копирование','↔','transfer'),('НАСТРОЙКИ','Адрес, карта, SFTP\nПривязка консоли','⚙','settings'))):
+            tiles.columnconfigure(i,weight=1,uniform='tile');tiles.rowconfigure(0,weight=1)
+            b=ttk.Button(tiles,text=f'{mark}  {title}\n{desc}',style='DashTile.TButton',command=lambda p=page:self.dashboard.show(p));b.grid(row=0,column=i,sticky='nsew',padx=(0,10 if i!=2 else 0))
+
+    def start_from_home(self):
+        if self.busy:return
+        self.set_mode('console');self.dashboard.show('transfer');self.start('wait')
+
+    def refresh_password(self):
+        if hasattr(self,'custom_password_entry'):
+            self.custom_password_entry.configure(state='disabled' if self.busy or self.standard_password.get() else 'normal')
+
+    def set_library_filter(self,kind):
+        self.library_filter=kind
+        for key,button in self.filter_buttons.items():button.configure(style='Selected.TButton' if key==kind else 'Game.TButton')
+        self.refresh_library_grid()
+
+    def refresh_library_grid(self):
+        found=[rid for rid in self.ids if self.library_state.get(rid)]
+        ordered=found+[rid for rid in self.ids if rid not in found]
+        if self.library_filter!='all':ordered=[rid for rid in ordered if any(store==self.library_filter for store,_ in self.library_hits.get(rid,()))]
+        for b in self.game_buttons.values():b.grid_remove()
+        self.library_empty.grid_remove()
+        for i,rid in enumerate(ordered):self.game_buttons[rid].grid(row=i//3,column=i%3,sticky='ew',padx=6,pady=6)
+        if not ordered:self.library_empty.grid(row=0,column=0,columnspan=3,pady=50)
+        self.library_canvas.yview_moveto(0)
 
     def scan_library(self):
         if self.library_scanning or self.busy or self.closing:return
-        self.library_scanning=True;self.library_state={}
+        self.library_scanning=True;self.library_state={};self.library_hits={};self.refresh_library_grid()
         self.scan_button.configure(state='disabled')
         self.library_caption.set('Проверяю Steam и GOG…')
         for rid,b in self.game_buttons.items():b.configure(text=core.RECIPES[rid].title+'\nИщу…')
@@ -466,9 +532,10 @@ class App:
         threading.Thread(target=worker,daemon=True,name='Link-LibraryScan').start()
     def library_item(self,rid,hits,error):
         self.library_state[rid]=bool(hits)
+        self.library_hits[rid]=tuple(hits)
         title=core.RECIPES[rid].title
         if hits:
-            store,path=hits[0];label='✓ Найдена · '+store
+            store,path=hits[0];label='✓ Найдена · '+ ' / '.join(dict.fromkeys(x[0] for x in hits))
             if not self.sources.get(rid):self.sources[rid]=str(path)
             if rid==self.active_id and not self.source.get().strip() and not self.busy:
                 self.source.set(str(path))
@@ -479,10 +546,7 @@ class App:
         self.scan_button.configure(state='disabled' if self.busy else 'normal')
         self.library_caption.set(f'Найдено: {sum(self.library_state.values())} из {len(self.ids)}')
         found=[rid for rid in self.ids if self.library_state.get(rid)]
-        for b in self.game_buttons.values():b.pack_forget()
-        for rid in found+[rid for rid in self.ids if rid not in found]:
-            self.game_buttons[rid].pack(fill='x',pady=2)
-        self.library_canvas.yview_moveto(0)
+        self.refresh_library_grid()
         if found and not self.user_selected and not self.busy and not self.source.get().strip():
             self.switch_recipe(found[0])
     def set_mode(self,mode):
@@ -501,7 +565,11 @@ class App:
     def choose_game_on_pc(self,rid):
         if self.busy:return
         self.user_selected=True
-        self.switch_recipe(rid);self.set_mode('pc')
+        self.switch_recipe(rid)
+        if self.library_filter!='all':
+            hit=next((path for store,path in self.library_hits.get(rid,()) if store==self.library_filter),None)
+            if hit is not None:self.source.set(str(hit))
+        self.set_mode('pc');self.dashboard.show('transfer')
     def primary_action(self):
         self.start('wait' if self.mode=='console' else 'push')
     def connection_help(self):
@@ -512,25 +580,8 @@ class App:
             '4. Выбери карту, где находятся AnberHub и порт. Включай передачу только в доверенной сети; после установки её можно выключить.',
             parent=self.root)
     def advanced_dialog(self):
-        if self.busy:return
-        win=tk.Toplevel(self.root);win.title('Настройки подключения');win.transient(self.root);win.resizable(False,False);win.configure(bg='#dce9f1')
-        outer=ttk.Frame(win,padding=(14,13));outer.pack(fill='both',expand=True)
-        ttk.Label(outer,text='Обычно менять ничего не нужно',font=('Segoe UI Semibold',13)).grid(row=0,column=0,columnspan=2,sticky='w',pady=(0,8))
-        ttk.Label(outer,text='Порт SFTP').grid(row=1,column=0,sticky='w',padx=(0,8))
-        ttk.Entry(outer,textvariable=self.port,width=12).grid(row=1,column=1,sticky='ew',pady=3)
-        ttk.Checkbutton(outer,text='Стандартный пароль muOS',variable=self.standard_password).grid(row=2,column=0,columnspan=2,sticky='w',pady=6)
-        ttk.Label(outer,text='Другой пароль').grid(row=3,column=0,sticky='w')
-        entry=ttk.Entry(outer,textvariable=self.password,show='•');entry.grid(row=3,column=1,sticky='ew',pady=3)
-        def refresh(*_):
-            entry.configure(state='disabled' if self.standard_password.get() else 'normal')
-        trace=self.standard_password.trace_add('write',refresh);refresh()
-        ttk.Label(outer,text='Пароль не сохраняется. Запомнить можно только проверенный ключ консоли.',wraplength=360,justify='left').grid(row=4,column=0,columnspan=2,sticky='w',pady=(8,5))
-        ttk.Button(outer,text='Забыть привязку…',style='Glass.TButton',command=self.forget,state='normal' if self.store else 'disabled').grid(row=5,column=0,sticky='w')
-        def close():
-            self.standard_password.trace_remove('write',trace);win.destroy()
-        ttk.Button(outer,text='Готово',style='Primary.TButton',command=close).grid(row=5,column=1,sticky='e')
-        win.protocol('WM_DELETE_WINDOW',close);win.grab_set();win.focus_set()
-
+        self.dashboard.show('settings')
+        return
     def switch_recipe(self, catalog_id):
         self.sources[self.active_id] = self.source.get().strip()
         self.active_id = catalog_id
@@ -540,7 +591,7 @@ class App:
         self.transfer_view.set_source(self.source.get())
         self.transfer_view.set_device(self.host.get(),self.storage.get())
         for rid, button in self.game_buttons.items():
-            button.configure(style='Selected.TButton' if rid==catalog_id else 'Game.TButton')
+            button.configure(style='SelectedTile.TButton' if rid==catalog_id else 'GameTile.TButton')
 
     def browse(self):
         folder = filedialog.askdirectory(parent=self.root, mustexist=True, title='Папка с установленной игрой')
@@ -553,6 +604,7 @@ class App:
             widget.configure(state='disabled' if busy else state)
         self.stop_button.configure(state='normal' if busy else 'disabled')
         if self.library_scanning:self.scan_button.configure(state='disabled')
+        self.refresh_password()
 
     def start(self, action):
         if self.busy or self.closing:
@@ -576,6 +628,7 @@ class App:
         self.percent.set('0%')
         self.status.set('Начинаю…')
         self.cancel.clear()
+        self.dashboard.show('transfer')
         self.set_busy(True)
         threading.Thread(target=self.worker, args=args, name='AnberHub-Link', daemon=True).start()
 
@@ -752,6 +805,8 @@ def main():
         assert paramiko.__version__ == '4.0.0'
         assert app.port.get() == '2022' and app.active_id in core.RECIPES
         assert app.chooser.get() == core.RECIPES[app.active_id].title and not app.busy
+        assert app.dashboard.current=='home' and set(app.dashboard.pages)=={'home','library','transfer','settings'}
+        assert all(image.width()==260 and image.height()==145 for image in app.game_images.values())
         assert all(callable(getattr(link_mailbox, n, None)) for n in ('find_request', 'same_request', 'write_status', 'read_status'))
         app.close()
         return

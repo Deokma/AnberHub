@@ -1,19 +1,39 @@
 #!/usr/bin/env python3
 """Package our own verified ARM binary and catalog only."""
-import gzip, hashlib, io, tarfile, zipfile
+import argparse, base64, gzip, hashlib, io, tarfile, zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.1.8"
+VERSION="0.2.2"
 def add_zip(z,path,content,executable=False):
     i=zipfile.ZipInfo(path,(2026,1,1,0,0,0));i.create_system=3;i.external_attr=(0o100755 if executable else 0o100644)<<16
     i.compress_type=zipfile.ZIP_DEFLATED;z.writestr(i,content)
 def main():
+    parser=argparse.ArgumentParser();parser.add_argument("--out",type=Path,default=ROOT/"docs/download");args=parser.parse_args()
     binary=(ROOT/"build/arm64/anberhub").read_bytes()
     if binary[:4]!=b"\x7fELF" or int.from_bytes(binary[18:20],"little")!=183: raise ValueError("Expected AArch64 ELF")
     files={"anberhub":binary,"manage.sh":(ROOT/"device/manage.sh").read_bytes().replace(b"\r\n",b"\n"),"catalog.tsv":(ROOT/"docs/catalog.tsv").read_bytes().replace(b"\r\n",b"\n")}
+    # Embed the pure-Python on-device backend in manage.sh, preserving the existing
+    # three-member updater format. No game files or downloaded store clients are bundled.
+    buffer=io.BytesIO()
+    with zipfile.ZipFile(buffer,"w",compression=zipfile.ZIP_DEFLATED) as store:
+        store.writestr("__main__.py",(ROOT/"device/store_install.py").read_bytes())
+        for module in ("providers.py","archive_reader.py","source_bridge.py"):
+            store.writestr(module,(ROOT/"device"/module).read_bytes())
+        for module in ("recipes.py","link_core.py","store_discovery.py","transport.py"):
+            store.writestr(module,(ROOT/"link"/module).read_bytes())
+    encoded=base64.b64encode(buffer.getvalue()).decode("ascii")
+    marker=b'  exec python3 "$(dirname -- "$0")/store_install.py" "$@" # EMBED_STORE_BACKEND'
+    assert files["manage.sh"].count(marker)==1
+    bootstrap=("  exec python3 - \"$@\" <<'ANBERHUB_OWNED_STORE'\n"
+        "import base64, pathlib, runpy, sys, tempfile\n"
+        "with tempfile.TemporaryDirectory(prefix='anberhub-store-code-') as d:\n"
+        "    p=pathlib.Path(d)/'store.pyz'; p.write_bytes(base64.b64decode('"+encoded+"'))\n"
+        "    sys.argv[0]=str(p); sys.path.insert(0,str(p)); runpy.run_path(str(p),run_name='__main__')\n"
+        "ANBERHUB_OWNED_STORE").encode("ascii")
+    files["manage.sh"]=files["manage.sh"].replace(marker,bootstrap)
     notices=(ROOT/"THIRD_PARTY_NOTICES.txt").read_bytes().replace(b"\r\n",b"\n")
     files["manage.sh"]+=b"\n# Embedded font attribution:\n"+b"\n".join(b"# "+line for line in notices.splitlines())+b"\n"
-    out=ROOT/"docs/download";out.mkdir(parents=True,exist_ok=True)
+    out=args.out;out.mkdir(parents=True,exist_ok=True)
     release=out/f"anberhub-{VERSION}.tar.gz"
     with release.open("wb") as stream:
         with gzip.GzipFile(filename="",fileobj=stream,mode="wb",mtime=0) as compressed:

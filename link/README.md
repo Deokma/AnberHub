@@ -1,6 +1,6 @@
 # AnberHub Link: свои игры с ПК на muOS
 
-Интерфейс в стиле Aero: список игр, стеклянные кнопки, анимированные волны и общий статус передачи и графическая карта «ПК → Anbernic» с составом, размерами, целевым путём и проверкой файлов.
+Link 0.4: стеклянная панель навигации в духе Xbox 360 NXE, анимированные переходы между четырьмя экранами: Главная, Мои игры (Steam/GOG), Передача и Настройки. Обложки PortMaster встроены локально; сетевой статус и прогресс видны на любом экране. Ctrl+1…4 переключает разделы.
 
 Link переносит **данные уже установленной игры** с Windows на Anbernic по домашнему Wi‑Fi. SD-карта остаётся в консоли. Пример: ставишь порт Fallout 2 через PortMaster, выбираешь его в AnberHub, а на ПК подтверждаешь копирование файлов своей Fallout 2. Вход в Steam или GOG через Link не нужен.
 
@@ -46,8 +46,8 @@ Link 0.3 автоматически проверяет локальные уст
 
 ```powershell
 .\link\build-windows.ps1
-.\build\link-library-exe\AnberHubLink.exe --self-test
-.\build\link-library-exe\AnberHubLink.exe
+.\build\link-nxe-exe\AnberHubLink.exe --self-test
+.\build\link-nxe-exe\AnberHubLink.exe
 ```
 
 Сборка требует Python c Tk и доступа к указанным зависимостям; готовому EXE Python отдельно не нужен. Без сборки EXE: `python -m pip install -r link/requirements.txt`, затем `.\link\AnberHubLink.cmd`. Файлы установленных игр не попадают в EXE, репозиторий или Pages.

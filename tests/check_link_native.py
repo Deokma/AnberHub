@@ -72,11 +72,13 @@ def check_ui(previews=None):
     ui_driver=r'''
 #include <SDL2/SDL.h>
 #include <cstdlib>
+#include <cstring>
 extern "C" int anberhub_fixture_entry(int,char**);
 int main(int argc,char** argv){
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 9;
     for(const char* k=getenv("FIXTURE_KEYS");*k;++k){SDL_Event ev{};ev.type=SDL_CONTROLLERBUTTONDOWN;
-       ev.cbutton.button=*k=='Y'?SDL_CONTROLLER_BUTTON_Y:*k=='A'?SDL_CONTROLLER_BUTTON_A:SDL_CONTROLLER_BUTTON_B;
+       if(*k=='T'||*k=='P'||*k=='G'){ev.type=SDL_TEXTINPUT;std::strcpy(ev.text.text,*k=='T'?"example.test/owned.zip":*k=='P'?"demo":"example.test/game");if(SDL_PushEvent(&ev)!=1)return 10;continue;}
+       ev.cbutton.button=*k=='Y'?SDL_CONTROLLER_BUTTON_Y:*k=='A'?SDL_CONTROLLER_BUTTON_A:*k=='R'?SDL_CONTROLLER_BUTTON_DPAD_RIGHT:*k=='L'?SDL_CONTROLLER_BUTTON_DPAD_LEFT:*k=='S'?SDL_CONTROLLER_BUTTON_START:*k=='D'?SDL_CONTROLLER_BUTTON_DPAD_DOWN:SDL_CONTROLLER_BUTTON_B;
        if(SDL_PushEvent(&ev)!=1)return 10;}
     return anberhub_fixture_entry(argc,argv);
 }
@@ -96,15 +98,25 @@ int main(int argc,char** argv){
             text=(d/'link-request.tsv').read_text()
             return re.fullmatch(r'ANBERHUB-LINK\t1\n([a-f0-9]{32})\tpm:fallout2.zip\n',text)[1]
         images=previews or d;images.mkdir(exist_ok=True,parents=True)
-        render('Y',images/'link-handheld-confirm.bmp')
-        render('YB',d/'discard.bmp');assert not (d/'link-request.tsv').exists()
-        render('YA',d/'accept.bmp');nonce=read_nonce()
+        render('Y',images/'store-handheld-select.bmp')
+        render('YLAA',images/'custom-source-keyboard.bmp')
+        render('YLAATS',images/'custom-source-saved.bmp')
+        assert (d/'custom-sources.tsv').read_text()=='ANBERHUB-SOURCES\t1\npm:fallout2.zip\thttps://example.test/owned.zip\n'
+        render('YLA',images/'custom-source-list.bmp')
+        render('YLADDA',images/'parser-id-entry.bmp')
+        render('YLADDAPSGS',images/'parser-source-saved.bmp')
+        assert 'parser:demo|https://example.test/game' in (d/'custom-parsers.tsv').read_text()
+        assert (d/'custom-sources.tsv').read_text()=='ANBERHUB-SOURCES\t1\npm:fallout2.zip\thttps://example.test/owned.zip\n'
+        render('YLADDDDA',images/'parser-import-json.bmp')
+        render('YRRA',images/'link-handheld-confirm.bmp')
+        render('YRRAB',d/'discard.bmp');assert not (d/'link-request.tsv').exists()
+        render('YRRAA',d/'accept.bmp');nonce=read_nonce()
         (d/'link-status.tsv').write_text(f'ANBERHUB-LINK-STATUS\t1\n{nonce}\tworking\t420\t1000\n')
         render('',images/'link-handheld-progress.bmp')
         # Interrupted PC while status still says working: no new request until user confirms.
-        render('Y',images/'link-handheld-replace.bmp');assert read_nonce()==nonce
-        render('YB',d/'discard.bmp');assert read_nonce()==nonce
-        render('YA',d/'retry.bmp');assert read_nonce()!=nonce
+        render('YRRA',images/'link-handheld-replace.bmp');assert read_nonce()==nonce
+        render('YRRAB',d/'discard.bmp');assert read_nonce()==nonce
+        render('YRRAA',d/'retry.bmp');assert read_nonce()!=nonce
     print('SDL: Y prompt, B cancel, A request, progress, explicit retry of stuck transfer: OK')
 
 if __name__=='__main__':

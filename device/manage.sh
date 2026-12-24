@@ -1,8 +1,43 @@
 #!/bin/sh
-# Official PortMaster package queueing and Deokma preview downloads only.
+# Official PortMaster package installation and Deokma preview downloads.
 set -eu
 action="$1"; shift
+# Use only the already-installed official HarbourMaster, never unpack a port ourselves.
+# Status 11 means safely queued, 12 means installer failed and the verified ZIP is kept.
+phase=""
+phase_set(){ [ -z "$phase" ] || printf '%s\n' "$1" > "$phase"; }
+install_verified_port(){
+  archive="$1"
+  pm=""
+  for candidate in /mnt/mmc/MUOS/PortMaster /mnt/sdcard/MUOS/PortMaster /opt/system/Tools/PortMaster /opt/tools/PortMaster; do
+    if [ -f "$candidate/harbourmaster" ] && [ ! -L "$candidate/harbourmaster" ]; then pm="$candidate"; break; fi
+  done
+  [ -n "$pm" ] || { phase_set queued; return 11; }
+  # From this point cancellation could interrupt PortMaster while it writes files.
+  # Ignore cancellation signals until the official installer has returned.
+  trap '' HUP INT TERM
+  phase_set installing
+  if (cd "$pm"; export PATH="/opt/python/bin:$pm/muos:$PATH"; export LD_LIBRARY_PATH="/opt/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; python3 "$pm/harbourmaster" --no-check --no-colour install "$archive") > "$phase.log" 2>&1; then
+    # Verify the exact package in HarbourMaster's own installed (not unknown/broken) list.
+    listing=$(cd "$pm"; export PATH="/opt/python/bin:$pm/muos:$PATH"; export LD_LIBRARY_PATH="/opt/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; python3 "$pm/harbourmaster" --offline --no-colour ports 2>> "$phase.log") || { phase_set unverified; return 12; }
+    printf '\n%s\n' "$listing" >> "$phase.log"
+    printf '%s\n' "$listing" | awk -v wanted="$name" 'tolower($0)=="installed ports:" {ok=1;next} tolower($0)~/^(unknown|broken) ports:/ {ok=0;next} ok && tolower($0)=="- "tolower(wanted) {found=1} END{exit !found}' || { phase_set unverified; return 12; }
+    if [ -e "$archive" ]; then
+      [ -f "$archive" ] && [ ! -L "$archive" ] && [ "$(wc -c < "$archive" | tr -d ' ')" = "$size" ] && [ "$(md5sum "$archive" | cut -d' ' -f1)" = "$hash" ] || { phase_set conflict; return 3; }
+      rm -f -- "$archive" || { phase_set cleanup; return 13; }
+    fi
+    phase_set installed
+    return 0
+  fi
+  phase_set installer_failed
+  return 12
+}
 case "$action" in
+store)
+  export PATH="/opt/python/bin:$PATH"
+  export LD_LIBRARY_PATH="/opt/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  exec python3 "$(dirname -- "$0")/store_install.py" "$@" # EMBED_STORE_BACKEND
+  ;;
 refresh)
   catalog="$1"
   curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 12582912 -o "$catalog.next" 'https://deokma.github.io/AnberHub/catalog.tsv'
@@ -50,12 +85,17 @@ sonic-update)
   # The existing executable is replaced atomically only after backup is verified.
   mv -f -- "$tmp" "$bin" || exit 7
   ;;
-queue|own)
+queue|install|own)
   dest="$1"; name="$2"; url="$3"; size="$4"; hash="$5"
+  if [ "$action" = install ]; then
+    phase="${6:-}"
+    [ -n "$phase" ] && [ "$(basename -- "$phase")" = .anberhub-install-state ] && [ -d "$(dirname -- "$phase")" ] && [ ! -L "$phase" ] && [ ! -L "$phase.log" ] || exit 2
+    phase_set downloading
+  fi
   case "$name" in ''|*[!A-Za-z0-9._+-]*|.*|*/*) exit 2;; *.zip) ;; *) exit 2;; esac
   case "$size" in ''|*[!0-9]*) exit 2;; esac
   case "$hash" in ''|*[!0-9a-f]*) exit 2;; esac
-  if [ "$action" = queue ]; then
+  if [ "$action" != own ]; then
     case "$url" in https://github.com/PortsMaster/PortMaster-New/releases/download/*/"$name"|https://github.com/PortsMaster/PortMaster-Releases/releases/download/*/"$name") ;; *) exit 2;; esac
     [ "$size" -gt 0 ] && [ "$size" -le 4294967296 ] && [ "$(printf '%s' "$hash" | wc -c)" -eq 32 ] || exit 2
     [ -d "$dest" ] || exit 2
@@ -77,6 +117,9 @@ queue|own)
       [ "$(sha256sum "$dest/$name" | cut -d' ' -f1)" = "$hash" ] || exit 3
       exit 0
     fi
+    if [ "$action" = install ] && [ "$(wc -c < "$dest/$name" | tr -d ' ')" = "$size" ] && [ "$(md5sum "$dest/$name" | cut -d' ' -f1)" = "$hash" ]; then
+      install_verified_port "$dest/$name"; exit $?
+    fi
     exit 3
   fi
   available=$(df -Pk "$dest" | awk 'END {print $4}')
@@ -86,11 +129,12 @@ queue|own)
   trap 'exit 130' HUP INT TERM
   curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 --max-filesize "$size" -o "$tmp" "$url" || exit 10
   [ "$(wc -c < "$tmp" | tr -d ' ')" = "$size" ] || exit 5
-  if [ "$action" = queue ]; then actual=$(md5sum "$tmp" | cut -d' ' -f1); else actual=$(sha256sum "$tmp" | cut -d' ' -f1); fi
+  if [ "$action" != own ]; then actual=$(md5sum "$tmp" | cut -d' ' -f1); else actual=$(sha256sum "$tmp" | cut -d' ' -f1); fi
   [ "$actual" = "$hash" ] || exit 5
   [ ! -e "$dest/$name" ] || exit 3
   mv -n -- "$tmp" "$dest/$name" || exit 7
   [ ! -e "$tmp" ] || exit 3
+  if [ "$action" = install ]; then install_verified_port "$dest/$name"; fi
   ;;
 *) exit 2;;
 esac

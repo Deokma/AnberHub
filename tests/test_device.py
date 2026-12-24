@@ -36,6 +36,23 @@ cp "$FIXTURES/$(basename "$url")" "$out"
         self.run_script(script,"queue",d,"demo.zip",link,len(payload),hashlib.md5(payload).hexdigest(),ok=False)
         self.run_script(script,"queue",d,"../bad.zip",link,len(payload),hashlib.md5(payload).hexdigest(),ok=False)
         self.run_script(script,"queue",d,"bad.zip","https://example.com/bad.zip",len(payload),"0"*32,ok=False)
+    def test_direct_install_verified_package_and_resume(self):
+        d=self.base/"autoinstall";d.mkdir();pm=self.base/"fake pm";pm.mkdir();phase=self.base/".anberhub-install-state"
+        payload=b"fixture-only open port";(self.assets/"demo.zip").write_bytes(payload)
+        link="https://github.com/PortsMaster/PortMaster-New/releases/download/ver/demo.zip";md5=hashlib.md5(payload).hexdigest()
+        original=(ROOT/"device/manage.sh").read_text();script=self.base/"manage.sh"
+        fixed="/mnt/mmc/MUOS/PortMaster /mnt/sdcard/MUOS/PortMaster /opt/system/Tools/PortMaster /opt/tools/PortMaster"
+        self.assertIn(fixed,original);script.write_text(original.replace(fixed,'"'+str(pm)+'"'))
+        args=(script,"install",d,"demo.zip",link,len(payload),md5,phase)
+        missing=self.run_script(*args,ok=False);self.assertEqual(missing.returncode,11);self.assertEqual((d/"demo.zip").read_bytes(),payload);self.assertEqual(phase.read_text().strip(),"queued")
+        (pm/"harbourmaster").write_text("import sys, pathlib\nassert sys.argv[1:4] == ['--no-check','--no-colour','install']\nassert pathlib.Path(sys.argv[4]).read_bytes() == b'fixture-only open port'\nraise SystemExit(4)\n")
+        fail=self.run_script(*args,ok=False);self.assertEqual(fail.returncode,12);self.assertEqual(phase.read_text().strip(),"installer_failed");self.assertEqual((d/"demo.zip").read_bytes(),payload)
+        (pm/"harbourmaster").write_text("import sys, pathlib\nif sys.argv[1:] == ['--offline','--no-colour','ports']:\n print('Installed Ports:');print('- demo.zip')\nelse:\n assert sys.argv[1:4] == ['--no-check','--no-colour','install']\n p=pathlib.Path(sys.argv[4]);assert p.read_bytes() == b'fixture-only open port'\n (pathlib.Path.cwd()/'installed.fixture').write_bytes(p.read_bytes())\n")
+        self.run_script(*args);self.assertEqual(phase.read_text().strip(),"installed");self.assertFalse((d/"demo.zip").exists());self.assertEqual((pm/"installed.fixture").read_bytes(),payload)
+        (d/"demo.zip").write_bytes(b"not the verified package")
+        self.run_script(*args,ok=False);self.assertEqual((d/"demo.zip").read_bytes(),b"not the verified package")
+        self.run_script(script,"install",d,"demo.zip","https://example.com/demo.zip",len(payload),md5,phase,ok=False)
+
     def test_own_download(self):
         d=self.base/"downloads"
         payload=b"fake public port fixture";(self.assets/"everlastingsummer.zip").write_bytes(payload)

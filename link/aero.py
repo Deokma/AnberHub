@@ -6,11 +6,11 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-BG='#dce9f1'
-PANEL='#f7fbfd'
-INK='#21435b'
-MUTED='#54758a'
-BORDER='#a5bdcd'
+BG='#e0e9df'
+PANEL='#f5f9f1'
+INK='#263d2b'
+MUTED='#5c705b'
+BORDER='#a1b59c'
 ACCENT='#2b77a3'
 
 def rgb(hexstr):
@@ -74,12 +74,22 @@ class Aero:
         self.style.configure('Horizontal.TProgressbar',troughcolor='#d5e3ed',background='#4ac080',bordercolor='#a2bfca',lightcolor='#a4efd0',darkcolor='#4fa87a',thickness=15)
         self.images=[]
         self._button('Glass',('#ffffff','#d8e7ef','#b0ccdd','#7999af'),('#f8ffff','#c3effb','#8acbde','#3e92be'),('#bbdce9','#80bbd5','#b6e0ed','#347b98'))
-        self._button('Primary',('#e9feff','#9ed9e9','#5ea7c9','#367da3'),('#ffffff','#bdefff','#78c5e2','#377f9c'),('#b9dfeb','#5eabd0','#9fd5e7','#397c9a'))
+        self._button('Primary',('#f6ffdf','#c7e9a1','#7fbc64','#537e45'),('#ffffff','#e4facb','#a8d88c','#648f53'),('#c7e4b7','#8abc71','#b4d7a3','#5b8650'))
         self._button('Game',('#ffffff','#e9f1f6','#d0dfe8','#b2c6d4'),('#ffffff','#d2effb','#aed7ea','#699cb7'),('#e3f7fb','#b2dceb','#bce4f1','#6b9db6'),padding=(8,4))
         self._button('Selected',('#f5ffff','#bcf0fc','#82c5e2','#4a8eb0'),('#ffffff','#cff5ff','#a3daf0','#4a8eb0'),('#c1e9f8','#87c7df','#a8daec','#4a8eb0'),padding=(8,4))
+        self._button('Nav',('#f0f6e8','#c5d5c2','#9bb69b','#6d8d69'),('#ffffff','#d9efc8','#9fd486','#709867'),('#b5d5a5','#80ba74','#b6d6ab','#4a7845'),padding=(20,7),height=52)
+        self._button('ActiveNav',('#f6ffd9','#c5ef8c','#65b848','#3a7332'),('#ffffff','#e3ffb3','#91d85c','#528a3b'),('#d7fac0','#8fcd55','#b9e67c','#4f8542'),padding=(20,7),height=52)
+        self._button('DashTile',('#f8fff0','#d3e6c6','#a5c99d','#759c72'),('#ffffff','#ddf8d3','#a6dc80','#648c56'),('#c6e7bf','#9ed37a','#c1e3aa','#577d4f'),padding=(16,8),height=145)
+        self._button('GameTile',('#ffffff','#e7efe4','#c7d9c4','#a0b79b'),('#ffffff','#e3f7d8','#a7d78d','#759c68'),('#d5e9cf','#9fcf91','#cce6bf','#73986d'),padding=(9,9),height=220)
+        self._button('SelectedTile',('#f4ffdf','#c8ef9f','#8bcf68','#538c43'),('#ffffff','#e7facb','#b0e38b','#689a54'),('#c4e7a5','#91cf68','#bbe59d','#5e9349'),padding=(9,9),height=220)
+        for name,font in [('Nav',('Segoe UI Semibold',14)),('ActiveNav',('Segoe UI Semibold',14)),('DashTile',('Segoe UI Semibold',14)),('GameTile',('Segoe UI Semibold',11)),('SelectedTile',('Segoe UI Semibold',11))]:
+            self.style.configure(name+'.TButton',font=font,foreground=INK,anchor='center',justify='center')
+        self.style.configure('Page.TLabel',background=BG,foreground=INK,font=('Segoe UI Light',25))
+        self.style.configure('PageHint.TLabel',background=BG,foreground=MUTED,font=('Segoe UI',10))
+        self.style.configure('Hero.TLabel',background=PANEL,foreground=INK,font=('Segoe UI Light',26))
         self.icons=[icon(root,i) for i in range(4)]
-    def _button(self,name,normal,hover,pressed,padding=(10,4)):
-        pictures=[glossy(self.root,c) for c in (normal,hover,pressed,('#f1f5f6','#e2e9ed','#dce4e8','#b9c6cc'))]
+    def _button(self,name,normal,hover,pressed,padding=(10,4),height=34):
+        pictures=[glossy(self.root,c,height=height) for c in (normal,hover,pressed,('#f1f5f6','#e2e9ed','#dce4e8','#b9c6cc'))]
         self.images.extend(pictures)
         elem='Link'+name+'.background'
         try:
@@ -95,7 +105,7 @@ class Aero:
         inner=ttk.Frame(border,padding=pad,style='Panel.TFrame');inner.pack(fill='both',expand=True)
         return border,inner
     def header(self,parent):
-        c=tk.Canvas(parent,height=74,bg='#174564',highlightthickness=0)
+        c=tk.Canvas(parent,height=74,bg='#284e36',highlightthickness=0)
         begun=time.monotonic()
         state={'width':0,'timer':None}
         def configure(event):
@@ -104,21 +114,21 @@ class Aero:
             c.delete('all')
             for y in range(74):
                 f=y/73
-                color=mix('#87c5dc','#33718f',f/.48) if f<=.48 else mix('#285d7b','#173b5a',(f-.48)/.52)
+                color=mix('#a4d76f','#5b973d',f/.48) if f<=.48 else mix('#467e35','#244c32',(f-.48)/.52)
                 c.create_line(0,y,w,y,fill=color,tags='base')
             # Aurora streaks are drawn as smooth quadratic shapes; only their control
             # points move. Text and controls don't move or shift on resize.
-            for tag,color,width in [('wave1','#77b5cb',2),('wave2','#63c2c2',3),('wave3','#4d96b3',1)]:
+            for tag,color,width in [('wave1','#b0e38a',2),('wave2','#ddf5b5',3),('wave3','#95c267',1)]:
                 c.create_line(0,0,1,1,fill=color,width=width,smooth=True,tags=tag)
-            c.create_oval(17,10,71,64,fill='#20536f',outline='#c9edf8',width=2)
-            c.create_oval(21,14,67,60,fill='#327fa3',outline='#5ca6c0')
+            c.create_oval(17,10,71,64,fill='#376337',outline='#c9edf8',width=2)
+            c.create_oval(21,14,67,60,fill='#75ac4e',outline='#5ca6c0')
             c.create_rectangle(28,24,60,47,fill='#ecf8fc',outline='#173e58',width=2)
-            c.create_rectangle(37,27,53,44,fill='#31769a',outline='')
+            c.create_rectangle(37,27,53,44,fill='#467d42',outline='')
             c.create_line(30,32,36,32,fill='#153e61',width=2);c.create_line(33,29,33,35,fill='#153e61',width=2)
             c.create_oval(54,31,58,35,fill='#325f82',outline='')
             c.create_text(84,26,text='AnberHub Link',font=('Segoe UI Semibold',24),fill='#f8fdff',anchor='w')
             c.create_text(86,53,text='Библиотека и беспроводная установка портов',font=('Segoe UI',10),fill='#e2f2fa',anchor='w')
-            c.create_rectangle(w-200,15,w-17,61,fill='#26617c',outline='#8bc5d9')
+            c.create_rectangle(w-200,15,w-17,61,fill='#386339',outline='#8bc5d9')
             c.create_text(w-108,30,text='PC  →  muOS',font=('Segoe UI Semibold',14),fill='#f3feff')
             c.create_text(w-108,47,text='ЛОКАЛЬНАЯ СЕТЬ  /  SFTP',font=('Segoe UI',8),fill='#d5f3f8')
             c.create_line(0,73,w,73,fill='#a7ccdc')
