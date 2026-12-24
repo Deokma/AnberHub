@@ -3,7 +3,7 @@ No account passwords, persistent sessions, store tokens, game files, or QR codes
 Only audited recipes may select files and destinations; the existing port must be installed.
 """
 import os, re, shutil, signal, stat, subprocess, sys, tempfile, time, http.client, ssl, json
-import urllib.request, urllib.parse, zipfile
+import urllib.request, urllib.parse, zipfile, struct
 from pathlib import Path
 try:
     import link_core as core
@@ -151,11 +151,12 @@ def filelist(recipe):
 class QrCollector:
     def __init__(self):self.rows=[];self.n=0;self.active=False
     def feed(self,line):
-        s=line.rstrip('\r\n')
+        s=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line).rstrip('\r\n')
         if s=='Use the Steam Mobile App to sign in with this QR code:':
             self.rows=[];self.n=0;self.active=True;return None
         if not self.active:return None
-        if len(s)%2 or not s or set(s)-{' ','█'}:
+        if not s:return None
+        if len(s)%2 or set(s)-{' ','█'}:
             self.active=False;self.rows=[];return None
         n=len(s)//2
         if not 21<=n<=97 or (self.n and self.n!=n):self.active=False;return None
@@ -214,18 +215,65 @@ def custom_url(url):
         parsed=urllib.parse.urlsplit(url);port=parsed.port
     except ValueError:raise ValueError('Invalid HTTPS address')
     if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:raise ValueError('Invalid HTTPS address')
+    if port not in (None,443):raise ValueError('HTTPS port 443 required')
     return url
 
 class HttpsRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
-        if urllib.parse.urlsplit(newurl).scheme!='https':raise ValueError('Insecure redirect refused')
+        try:parsed=urllib.parse.urlsplit(newurl);port=parsed.port
+        except ValueError:raise ValueError('Invalid HTTPS address')
+        if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:raise ValueError('Insecure redirect refused')
+        if port not in (None,443):raise ValueError('HTTPS port 443 required')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
+MAX_ZIP_DIRECTORY=16*1024*1024
+
+def preflight_zip(archive):
+    # Read the standard EOCD and fixed-size ZIP64 records ourselves: the public
+    # ZipFile constructor allocates the central directory before infolist(),
+    # and private zipfile APIs are not stable across firmware versions.
+    invalid='Invalid ZIP central directory'
+    excess='ZIP central directory exceeds limits'
+    with archive.open('rb') as f:
+        f.seek(0,os.SEEK_END);size=f.tell()
+        tail_size=min(size,22+65535);f.seek(size-tail_size)
+        tail=f.read(tail_size);pos=tail.rfind(b'PK\x05\x06')
+        if pos<0 or len(tail)-pos<22:raise ValueError(invalid)
+        _,disk,cd_disk,on_disk,count,cd_size,cd_offset,comment=struct.unpack_from('<4s4H2LH',tail,pos)
+        if pos+22+comment!=len(tail):raise ValueError(invalid)
+        eocd=size-tail_size+pos;end=eocd
+        locator=b''
+        if eocd>=20:f.seek(eocd-20);locator=f.read(20)
+        if locator.startswith(b'PK\x06\x07'):
+            _,disk64,record_offset,disks=struct.unpack('<4sLQL',locator)
+            # Extensible ZIP64 records or multi-volume archives are refused,
+            # never passed to ZipFile without preflight.
+            if disk64 or disks!=1 or eocd<76:raise ValueError(invalid)
+            end=eocd-76;f.seek(end);record=f.read(56)
+            if len(record)!=56:raise ValueError(invalid)
+            signature,length,_,_,disk,cd_disk,on_disk,count,cd_size,cd_offset=struct.unpack('<4sQ2H2L4Q',record)
+            if signature!=b'PK\x06\x06' or length!=44:raise ValueError(invalid)
+            if record_offset!=cd_offset+cd_size:raise ValueError(invalid)
+        if disk or cd_disk or on_disk!=count:raise ValueError(invalid)
+        if count>core.MAX_FILES or cd_size>MAX_ZIP_DIRECTORY:raise ValueError(excess)
+        if cd_offset>end-cd_size:raise ValueError(invalid)
+        # Verify the actual member count and lengths before ZipFile constructs
+        # individual ZipInfo objects; a forged EOCD cannot hide extra members.
+        f.seek(end-cd_size);remaining=cd_size;seen=0
+        while remaining:
+            if remaining<46:raise ValueError(invalid)
+            header=f.read(46)
+            if len(header)!=46 or header[:4]!=b'PK\x01\x02':raise ValueError(invalid)
+            variable=sum(struct.unpack_from('<3H',header,28))
+            if variable>remaining-46:raise ValueError(invalid)
+            f.seek(variable,os.SEEK_CUR);remaining-=46+variable;seen+=1
+            if seen>core.MAX_FILES:raise ValueError(excess)
+            if seen>count:raise ValueError(invalid)
+        if seen!=count:raise ValueError(invalid)
+    return count,cd_size
+
 def extract_custom(archive,out):
-    # zipfile loads the central directory into RAM before exposing infolist().
-    # Preflight the EOCD (including ZIP64) so a huge crafted directory is refused first.
-    with archive.open('rb') as f:record=zipfile._EndRecData(f)
-    if not record or record[zipfile._ECD_ENTRIES_TOTAL]>core.MAX_FILES or record[zipfile._ECD_SIZE]>16*1024*1024:raise ValueError('ZIP central directory exceeds limits')
+    preflight_zip(archive)
     with zipfile.ZipFile(archive) as z:
         entries=z.infolist();seen=set();total=0
         if len(entries)>core.MAX_FILES:raise ValueError('Too many ZIP members')
@@ -252,15 +300,22 @@ def custom_download(app,ports,recipe,status,url):
     with tempfile.TemporaryDirectory(prefix='.source-',dir=cache) as td:
         folder=Path(td);archive=folder/'source.zip';out=folder/'files';out.mkdir()
         status.write('downloading','Downloading your archive')
+        deadline=time.monotonic()+7200
         opener=urllib.request.build_opener(HttpsRedirect())
         with opener.open(urllib.request.Request(url,headers={'User-Agent':'AnberHub'}),timeout=30) as src,archive.open('xb') as dst:
-            if urllib.parse.urlsplit(src.geturl()).scheme!='https':raise ValueError('Insecure response refused')
+            try:parsed=urllib.parse.urlsplit(src.geturl());port=parsed.port
+            except ValueError:raise ValueError('Invalid HTTPS address')
+            if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:raise ValueError('Insecure response refused')
+            if port not in (None,443):raise ValueError('HTTPS port 443 required')
             length=src.headers.get('Content-Length');size=int(length) if length and length.isdecimal() else 0
             free=shutil.disk_usage(folder).free;limit=min(MAX_CUSTOM_ARCHIVE,max(0,free-16*1024*1024))
             if size>limit:raise ValueError('Archive is too large for SD card')
             done=0;last=0
+            read=getattr(src,'read1',src.read)
             while True:
-                chunk=src.read(1024*1024)
+                if time.monotonic()>deadline:raise ValueError('Download time limit exceeded')
+                chunk=read(1024*1024)
+                if time.monotonic()>deadline:raise ValueError('Download time limit exceeded')
                 if not chunk:break
                 done+=len(chunk)
                 if done>limit:raise ValueError('Archive is too large for SD card')
@@ -268,6 +323,8 @@ def custom_download(app,ports,recipe,status,url):
                 if done-last>=1024*1024:
                     status.write('downloading',f'Downloading ZIP {done*100//size}%' if size else f'Downloaded {done//1024**2} MB');last=done
             if size and done!=size:raise ValueError('Incomplete download')
+        with archive.open('rb') as f:magic=f.read(8)
+        if not magic.startswith(b'PK'):raise ValueError('Downloaded file is not ZIP')
         status.write('checking','Checking and unpacking ZIP');extract_custom(archive,out)
         candidates=[out]+[p for p in out.iterdir() if p.is_dir()]
         valid=[p for p in candidates if core.valid_source(p,recipe)]
@@ -294,11 +351,12 @@ def stream_source(response,archive,status):
 def provider_download(app,ports,recipe,status,spec):
     match=re.fullmatch(r'parser:([a-z0-9][a-z0-9_-]{0,39})\|(.{1,512})',spec)
     if not match:raise ValueError('Invalid saved parser source')
-    cfgid,gameurl=match.groups();destination(ports,recipe,True)
+    cfgid,gameurl=match.groups()
     if not (app/'sources.json').exists():raise ValueError('Import sources.json first')
     configs=providers.load_configs(app/'sources.json')
     if cfgid not in configs:raise ValueError('Source ID not present in sources.json')
     config=configs[cfgid]
+    destination(ports,recipe,True)
     def install(req):
         if req['targetDir']!=recipe.port_dir:raise ValueError('Unknown install target')
         slug=re.sub(r'[^a-z0-9]+','-',recipe.title.lower()).strip('-')
@@ -344,15 +402,188 @@ def import_source_config(app,status,source):
         if os.path.exists(tmp):os.unlink(tmp)
     status.write('complete',f'Imported {len(new)} source configs. Open My sources.')
 
+SAFE_ERROR_REASONS=frozenset({
+    'Invalid systems registry',
+    'Ambiguous ROM folder',
+    'ROM copy verification failed',
+    'Unsafe ROM descriptor',
+    'Enter source URL without query parameters',
+    'Source returned HTML instead of a ROM file',
+    'Unknown system',
+    'ROM file too large for system',
+    'Unsupported ROM extension',
+    'No matching ROM files in archive',
+    'ROM folder not found',
+    'Invalid system',
+    'Invalid ROM filename',
+    'Invalid ROM list',
+    'Too many ROM files in archive',
+    'ROM source does not match system',
+    'ROM file already exists',
+    'Unsafe ROM folder',
+    'Unsafe ROM file',
+    'Too many ROM files',
+    'AJAX step failed',
+    'AJAX response too large',
+    'AJAX JSON parse failed',
+    'AJAX delay exceeds limit',
+    'Invalid ajax step',
+    'Archive worker unavailable',
+    '7z or RAR decompression timed out',
+    '7z or RAR requires libarchive on this firmware',
+    '7z or RAR unavailable, unsafe or exceeds memory limit',
+    '7z/RAR decompression timed out',
+    '7z/RAR requires libarchive on this firmware',
+    '7z/RAR unavailable, unsafe or exceeds memory limit',
+    'Ambiguous directory',
+    'Ambiguous or excessive source directories',
+    'Archive decompression failed',
+    'Archive does not contain one matching game layout',
+    'Archive expands beyond available space',
+    'Archive is too large for SD card',
+    'Cannot allocate archive reader',
+    'Cannot connect to source',
+    'Case-colliding destination',
+    'Case-colliding paths',
+    'Copy verification failed',
+    'Download time limit exceeded',
+    'Downloaded file is not ZIP',
+    'Downloaded file is not ZIP, 7z or RAR',
+    'Duplicate ZIP member',
+    'Duplicate or excessive archive members',
+    'Duplicate source ID',
+    'Enter a direct HTTPS ZIP address without credentials',
+    'Existing file differs. Kept untouched.',
+    'Expected HTML or archive URL',
+    'Final copy verification failed',
+    'HTTPS port 443 required',
+    'HTTPS port 443 required; no credentials or fragments',
+    'Helper archive integrity check failed',
+    'Helper archive too large',
+    'Helper binary integrity check failed',
+    'Import sources.json first',
+    'Incomplete archive member',
+    'Incomplete download',
+    'Insecure redirect refused',
+    'Insecure response refused',
+    'Invalid HTTPS URL',
+    'Invalid HTTPS address',
+    'Invalid QR matrix',
+    'Invalid URL template',
+    'Invalid ZIP central directory',
+    'Invalid allowed_hosts',
+    'Invalid archive path',
+    'Invalid game URL template',
+    'Invalid headers',
+    'Invalid license rule',
+    'Invalid platform map',
+    'Invalid recipe pattern',
+    'Invalid regex pattern',
+    'Invalid regex patterns',
+    'Invalid saved parser source',
+    'Invalid selector',
+    'Invalid selectors',
+    'Invalid source ID',
+    'Invalid source hostname',
+    'Invalid sources.json',
+    'Invalid sources.json size',
+    'Invalid timeout or hop limit',
+    'Linked data file refused',
+    'Linked or non-file source refused',
+    'Linked source directory refused',
+    'Local source bridge refused request',
+    'Missing sources.import.json beside catalog',
+    'Multiple matching links; refine source selector',
+    'Name and license note required',
+    'Need 160 MB to install Steam helper',
+    'No matching archive or download page',
+    'No original game files found',
+    'Non-regular input file refused',
+    'Not enough space on SD card',
+    'Not enough space to unpack ZIP',
+    'Private or local source address refused',
+    'Redirect disabled or missing location',
+    'Referer host not allowlisted',
+    'Referer must belong to an allowed host',
+    'Referer must belong to base host',
+    'Regex must use at most one capture group',
+    'Regex time limit exceeded',
+    'Remote config must not include Cookie',
+    'Required license marker not found',
+    'Source ID already exists with different settings',
+    'Source ID not present in sources.json',
+    'Source configuration must be an object',
+    'Source configuration too large',
+    'Source connection timed out',
+    'Source hop limit exceeded',
+    'Source link loop',
+    'Source needs a game page URL',
+    'Source page too large',
+    'Steam ARM64 client cannot run on this firmware',
+    'Steam ARM64 client needs compatible system TLS libraries',
+    'Steam download failed or account lacks access',
+    'Steam helper integrity check failed',
+    'Steam recipe not available',
+    'Too many HTML nodes',
+    'Too many ZIP members',
+    'Too many files',
+    'Too many providers',
+    'URL host not allowlisted',
+    'Unexpected archive member length',
+    'Unexpected helper archive',
+    'Unknown install target',
+    'Unknown or untrusted game recipe',
+    'Unknown source configuration field',
+    'Unknown template field',
+    'Unsafe ZIP path',
+    'Unsafe archive member',
+    'Unsafe archive path',
+    'Unsafe existing target',
+    'Unsafe file name',
+    'Unsafe or missing directory',
+    'Unsafe source directory',
+    'Unsafe source file',
+    'Unsafe status path',
+    'Unsupported CSS selector',
+    'Unsupported HTTP encoding',
+    'Unsupported ZIP member',
+    'Unsupported or damaged 7z or RAR archive',
+    'Unsupported or damaged 7z/RAR archive',
+    'Unsupported platform',
+    'Unsupported store',
+    'ZIP central directory exceeds limits',
+    'ZIP expands beyond supported size',
+    'sources.json must contain a sources list',
+})
+
+def safe_error_reason(exc):
+    if isinstance(exc,TimeoutError):return 'Source connection timed out'
+    # Never surface arbitrary exception strings: archive paths, links, cookies,
+    # account names and parser input may otherwise appear in the status file.
+    if isinstance(exc,ValueError):
+        reason=str(exc)
+        if reason in SAFE_ERROR_REASONS or re.fullmatch(r'HTTP [1-5][0-9]{2} from source',reason):
+            return reason
+    return 'Cannot complete. Check port folder and files'
+
 def main(argv):
     if len(argv) not in (4,5):return 2
     provider,app,ports,rid=argv[:4];
-    if (provider in ('custom','parser','config'))!=(len(argv)==5):return 2
-    app=Path(app).resolve();ports=Path(ports).resolve();status=Status(app/'.store-status')
+    rom_actions=('rom','rom-list','rom-config','rom-delete')
+    if (provider in ('custom','parser','config','rom','rom-config','rom-delete'))!=(len(argv)==5):return 2
+    # ROM operations do not require a Ports directory to exist.
+    app=Path(app).absolute() if provider in rom_actions else Path(app).resolve()
+    ports=Path(ports).resolve();status=Status(app/'.store-status')
     def stop(*_):raise InterruptedError()
     signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
     try:
-        plain_dir(app);plain_dir(ports);recipe=RECIPES[rid]
+        plain_dir(app)
+        if provider in rom_actions:
+            import rom_sources
+            rom_sources.dispatch(provider,app,rid,status,argv[4] if len(argv)==5 else None,
+                                 stream=stream_source,import_config=import_source_config)
+            return 0
+        plain_dir(ports);recipe=RECIPES[rid]
         if provider=='steam':steam_download(app,ports,recipe,status)
         elif provider=='custom':custom_download(app,ports,recipe,status,argv[4])
         elif provider=='parser':provider_download(app,ports,recipe,status,argv[4])
@@ -365,9 +596,11 @@ def main(argv):
         else:raise ValueError('Unsupported store')
         return 0
     except InterruptedError:status.write('cancelled','Cancelled. Existing game files kept');return 130
-    except (OSError,ValueError,KeyError,RuntimeError,zipfile.BadZipFile,urllib.error.URLError,http.client.HTTPException,ssl.SSLError) as exc:
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,RuntimeError,zipfile.BadZipFile,urllib.error.URLError,http.client.HTTPException,ssl.SSLError) as exc:
         # Exceptions can include real paths/account names; show only a fixed safe reason.
-        reason='Source connection timed out' if isinstance(exc,TimeoutError) else str(exc) if isinstance(exc,ValueError) and len(str(exc))<120 and not any(c in str(exc) for c in ('/','\\',':')) else 'Cannot complete. Check port folder and files'
+        reason=safe_error_reason(exc)
+        if provider in rom_actions and reason=='Cannot complete. Check port folder and files':
+            reason='Cannot complete. Check ROM folder and files'
         status.write('error',reason);return 1
 
 if __name__=='__main__':raise SystemExit(main(sys.argv[1:]))

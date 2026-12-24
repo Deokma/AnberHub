@@ -21,6 +21,7 @@
 #include "link_request.hpp"
 #include "store_status.hpp"
 #include "custom_sources.hpp"
+#include "rom_ui.hpp"
 #include <memory>
 namespace fs=std::filesystem;
 struct Entry {std::string id,source,title,kind,status,compat,size,checksum,package,url,info;};
@@ -30,9 +31,9 @@ static bool obFuture(const Entry&e){return e.source=="OldBits"&&!obReleased(e)&&
 static bool inSection(const Entry&e,int s){
     switch(s){case 1:return e.source=="PortMaster";case 2:return obReleased(e);case 3:return obEarly(e);case 4:return obFuture(e);case 5:return e.source=="Deokma";default:return !obFuture(e);}
 }
-static const char* sectionNames[]={"Library","PortMaster","OB Released","OB Early","OB Upcoming","Deokma"};
-static const char* sectionArgs[]={"","PortMaster","OldBits","OldBitsEarly","OldBitsUpcoming","Deokma"};
-static int sourceIndex(const std::string&s){for(int i=1;i<6;i++)if(s==sectionArgs[i])return i;return 0;}
+static const char* sectionNames[]={"Library","PortMaster","OB Released","OB Early","OB Upcoming","Deokma","ROMs"};
+static const char* sectionArgs[]={"","PortMaster","OldBits","OldBitsEarly","OldBitsUpcoming","Deokma","ROMs"};
+static int sourceIndex(const std::string&s){for(int i=1;i<7;i++)if(s==sectionArgs[i])return i;return 0;}
 static std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> v;size_t pos=0;for(;;){auto end=line.find('\t',pos);if(end==std::string::npos){v.push_back(line.substr(pos));return v;}v.push_back(line.substr(pos,end-pos));pos=end+1;}
 }
@@ -117,11 +118,11 @@ int main(int argc,char**argv){
     auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(!inSection(e,source))continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&asciiUpper(e.title).find(asciiUpper(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
     fs::path hub=localhub::find(catalog);bool openHub=false;std::string hubSelection,hubReturnSection;
     if(returned)notice=hubError?"OldBits Hub closed with an error":"Returned from OldBits Hub";
-    filter();if(!initialSelected.empty())for(size_t i=0;i<visible.size();i++)if(entries[visible[i]].id==initialSelected){selected=int(i);top=std::max(0,selected-8);break;}SDL_StartTextInput();if(screenshot.empty()&&!returned&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
+    filter();if(!initialSelected.empty())for(size_t i=0;i<visible.size();i++)if(entries[visible[i]].id==initialSelected){selected=int(i);top=std::max(0,selected-8);break;}SDL_StartTextInput();if(screenshot.empty()&&!returned&&source!=6&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
     const auto linkDir=catalog.parent_path();
     const auto phaseFile=linkDir/".anberhub-install-state";
     const auto storeFile=linkDir/".store-status";
-    auto installing=[&](){if(job>0&&mode==5){auto st=owned_store::read(storeFile);return st&&st->mode=="installing";}if(job<=0||mode!=2)return false;std::ifstream in(phaseFile);std::string phase;return bool(std::getline(in,phase))&&phase=="installing";};
+    auto installing=[&](){if(job>0&&(mode==5||mode==6)){auto st=owned_store::read(storeFile);return st&&st->mode=="installing";}if(job<=0||mode!=2)return false;std::ifstream in(phaseFile);std::string phase;return bool(std::getline(in,phase))&&phase=="installing";};
     std::string installKind;
     const auto sonicDir=sonicInstall(catalog);
     auto sonicUpdate=[&](const Entry& e){return sonicR12(e)&&!sonicDir.empty();};
@@ -136,9 +137,115 @@ int main(int argc,char**argv){
         if(autoinstall.empty()){notice="Install PortMaster first";return;}
         std::error_code ec;if(fs::is_regular_file(storeFile,ec)&&!fs::is_symlink(storeFile,ec))fs::remove(storeFile,ec);
         std::vector<std::string> args{"/bin/sh",manager.string(),"store",provider,linkDir.string(),autoinstall.parent_path().string(),id};
-        if(provider=="custom")args.push_back(url);job=spawn(args);mode=5;notice=job>0?"Preparing own game files...":"Cannot start store helper";
+        if(provider=="custom"||provider=="parser"||provider=="config")args.push_back(url);job=spawn(args);mode=5;notice=job>0?"Preparing own game files...":"Cannot start store helper";
     };
+
+    // ROMs is a separate backend-owned catalogue. No URLs or file paths are
+    // inferred from the PortMaster catalogue, and no emulator is started here.
+    std::optional<rom_ui::Snapshot> romSnapshot;
+    std::string romSystem,romSourceId,romEditValue,romDeleteName,romMessage,romPending,romAction;
+    int romStage=0,romRow=0,romSystemRow=0,romKey=0;bool romImport=false;
+    const auto romPorts=autoinstall.empty()?linkDir:autoinstall.parent_path();
+    const auto& romKeys=urlKeys;
+    auto romEnter=[&](){
+        romStage=0;romRow=0;romSystemRow=0;romSystem.clear();romMessage.clear();romSnapshot.reset();
+        if(screenshot.empty())romPending="all";
+        else {
+            romSnapshot=rom_ui::read(linkDir);
+            if(romSnapshot&&!initialSelected.empty()&&romSnapshot->system(initialSelected)&&romSnapshot->folder(initialSelected)){
+                romSystem=initialSelected;romStage=1;
+            }
+        }
+    };
+    auto romLeave=[&](int section){
+        romPending.clear();romStage=0;romMessage.clear();romEditValue.clear();romSnapshot.reset();
+        source=section;ready=false;filter();
+    };
+    auto startRom=[&](const std::string& command,const std::string& system,const std::string& argument=std::string{}){
+        if(job>0||!fs::is_regular_file(manager)){romMessage="ROM helper is not available";return false;}
+        {std::error_code ec;if(fs::is_regular_file(storeFile,ec)&&!fs::is_symlink(storeFile,ec))fs::remove(storeFile,ec);}
+        std::vector<std::string> args{"/bin/sh",manager.string(),"store",command,linkDir.string(),romPorts.string(),system};
+        if(command!="rom-list")args.push_back(argument);
+        job=spawn(args);if(job<=0){romMessage="Cannot start ROM helper";return false;}
+        mode=6;romAction=command;return true;
+    };
+    auto romCount=[&](){
+        if(!romSnapshot)return 0;
+        if(romStage==0)return int(romSnapshot->systems.size());
+        if(romStage==1)return 1+int(romSnapshot->files(romSystem).size());
+        if(romStage==2)return 1+int(romSnapshot->eligible(romSystem).size());
+        return 0;
+    };
+    auto romMove=[&](int delta){romRow=std::clamp(romRow+delta,0,std::max(0,romCount()-1));};
+    auto performRom=[&](int action){
+        if(job>0||!romPending.empty()){
+            if(action==6){
+                if(job>0&&mode==6){
+                    if(installing()||romAction=="rom-delete"){romMessage="Please wait for the local operation";return;}
+                    romMessage="Cancelling current operation...";kill(-job,SIGTERM);
+                }else romLeave(0);
+            }
+            return;
+        }
+        if(romStage==3){
+            if(action==6){romEditValue.clear();romStage=2;return;}
+            if(action==0)romKey=(romKey+int(romKeys.size())-12)%int(romKeys.size());
+            if(action==1)romKey=(romKey+12)%int(romKeys.size());
+            if(action==9)romKey=(romKey+int(romKeys.size())-1)%int(romKeys.size());
+            if(action==4)romKey=(romKey+1)%int(romKeys.size());
+            if(action==5&&romEditValue.size()<512)romEditValue+=romKeys[romKey];
+            if(action==8&&!romEditValue.empty())romEditValue.pop_back();
+            if(action==7){
+                if(!custom_sources::url_ok(romEditValue)&&!(romImport&&romEditValue=="local")){romMessage=romImport?"Enter local or a direct HTTPS JSON address":"Enter an explicit HTTPS URL";return;}
+                romMessage.clear();
+                if(romImport){if(startRom("rom-config",romSystem,romEditValue)){romEditValue.clear();romStage=2;}}
+                else romStage=4;
+            }return;
+        }
+        if(romStage==4){
+            if(action==6){romStage=3;return;}
+            if(action==5&&custom_sources::id_ok(romSourceId)&&custom_sources::url_ok(romEditValue)){
+                if(startRom("rom",romSystem,"parser:"+romSourceId+"|"+romEditValue)){romEditValue.clear();romStage=1;romRow=0;}
+            }return;
+        }
+        if(romStage==5){
+            if(action==6){romStage=1;romDeleteName.clear();return;}
+            if(action==5&&rom_ui::basename_ok(romDeleteName)){
+                if(startRom("rom-delete",romSystem,romDeleteName)){romStage=1;romRow=0;romDeleteName.clear();}
+            }return;
+        }
+        if(action==6){
+            if(romStage==2){romStage=1;romRow=0;}
+            else if(romStage==1){romStage=0;romRow=romSystemRow;romPending="all";}
+            else romLeave(0);
+            return;
+        }
+        if(romStage==0&&(action==4||action==9)){romLeave(action==4?0:5);return;}
+        if(action==7){romPending=romStage==0?"all":romSystem;return;}
+        if(action==0)romMove(-1);if(action==1)romMove(1);if(action==2)romMove(-9);if(action==3)romMove(9);
+        if(!romSnapshot)return;
+        if(romStage==0&&action==5&&romRow<int(romSnapshot->systems.size())){
+            romSystemRow=romRow;romSystem=romSnapshot->systems[romRow].id;romStage=1;romRow=0;romPending=romSystem;romMessage.clear();return;
+        }
+        if(romStage==1){
+            const auto& files=romSnapshot->files(romSystem);
+            if(action==5&&romRow==0){romStage=2;romRow=0;romMessage.clear();}
+            else if(action==8&&romRow>0&&romRow<=int(files.size())&&rom_ui::basename_ok(files[romRow-1].name)){
+                if(rom_ui::filename_label(files[romRow-1].name).size()>320){romMessage="File name is too long to confirm safely";return;}
+                romDeleteName=files[romRow-1].name;romStage=5;
+            }return;
+        }
+        if(romStage==2&&action==5){
+            auto providers=romSnapshot->eligible(romSystem);
+            if(romRow==0){romImport=true;romEditValue="local";}
+            else if(romRow<=int(providers.size())){romImport=false;romSourceId=providers[romRow-1].id;romEditValue="https://";}
+            else return;
+            romStage=3;romKey=0;romMessage.clear();return;
+        }
+    };
+    if(source==6)romEnter();
     auto perform=[&](int action){
+        if(source==6){performRom(action);return;}
         if(!customId.empty()){
             if(!customList){if(action==6)customId.clear();return;}
             auto& urls=(*customList)[customId];int n=int(urls.size());
@@ -196,7 +303,7 @@ int main(int argc,char**argv){
         if(action==1&&selected+1<static_cast<int>(visible.size()))++selected;
         if(action==2){selected=std::max(0,selected-9);}
         if(action==3){selected=std::min(std::max(0,static_cast<int>(visible.size())-1),selected+9);}
-        if(action==4){source=(source+1)%6;ready=false;filter();}if(action==9){source=(source+5)%6;ready=false;filter();}
+        if(action==4){source=(source+1)%7;ready=false;filter();if(source==6){romEnter();return;}}if(action==9){source=(source+6)%7;ready=false;filter();if(source==6){romEnter();return;}}
         if(action==8 && !job && !visible.empty() && canLink(entries[visible[selected]])){
             const auto& id=entries[visible[selected]].id;
             storePromptId=id;storeChoice=owned_store::steam(id)?0:1;return;
@@ -207,12 +314,23 @@ int main(int argc,char**argv){
         if(selected<top)top=selected;if(selected>=top+9)top=selected-8;
     };
     while(running){
-        SDL_Event ev;while(SDL_PollEvent(&ev)){if(ev.type==SDL_QUIT){if(installing())notice="Installing with PortMaster - please wait";else running=false;}
-            if(ev.type==SDL_TEXTINPUT){if(customEdit){for(const char* c=ev.text.text;*c&&customUrl.size()<512;++c)if(urlKeys.find(*c)!=std::string::npos)customUrl+=*c;}else if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()){query+=ev.text.text;filter();}}
-            if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(customEdit){if(!customUrl.empty())customUrl.pop_back();break;}if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&!query.empty()){query.pop_back();filter();}break;default:break;}}
+        SDL_Event ev;while(SDL_PollEvent(&ev)){if(ev.type==SDL_QUIT){if(installing()){if(mode==6)romMessage="Installing ROM - please wait";else notice="Installing with PortMaster - please wait";}else running=false;}
+            if(ev.type==SDL_TEXTINPUT){if(source==6){if(romStage==3)for(const char* c=ev.text.text;*c&&romEditValue.size()<512;++c)if(romKeys.find(*c)!=std::string::npos)romEditValue+=*c;}else if(customEdit){for(const char* c=ev.text.text;*c&&customUrl.size()<512;++c)if(urlKeys.find(*c)!=std::string::npos)customUrl+=*c;}else if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()){query+=ev.text.text;filter();}}
+            if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(source==6){if(romStage==3&&!romEditValue.empty())romEditValue.pop_back();break;}if(customEdit){if(!customUrl.empty())customUrl.pop_back();break;}if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&!query.empty()){query.pop_back();filter();}break;default:break;}}
             if(ev.type==SDL_CONTROLLERBUTTONDOWN){switch(ev.cbutton.button){case SDL_CONTROLLER_BUTTON_DPAD_UP:perform(0);break;case SDL_CONTROLLER_BUTTON_DPAD_DOWN:perform(1);break;case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:perform(2);break;case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:perform(3);break;case SDL_CONTROLLER_BUTTON_X:case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:perform(4);break;case SDL_CONTROLLER_BUTTON_DPAD_LEFT:perform(9);break;case SDL_CONTROLLER_BUTTON_A:perform(5);break;case SDL_CONTROLLER_BUTTON_B:perform(6);break;case SDL_CONTROLLER_BUTTON_START:perform(7);break;case SDL_CONTROLLER_BUTTON_Y:perform(8);break;case SDL_CONTROLLER_BUTTON_BACK:perform(10);break;default:break;}}
         }
-        if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(mode==5){auto st=owned_store::read(storeFile);notice=st&&!st->detail.empty()?st->detail:ok?"Game files verified":"Store operation failed";}else if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==4?"Sonic DX R12 ready; old binary saved":mode==3?"Package saved to downloads":(installKind=="Ready to run"?"Port installed - find it in Ports":"Port installed - add your own game files");else if(WIFEXITED(status)){
+        if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(mode==6){
+            if(romAction=="rom-list"){
+                auto snapshot=ok?rom_ui::read(linkDir):std::optional<rom_ui::Snapshot>{};
+                if(snapshot&&(romStage==0||(snapshot->system(romSystem)&&snapshot->folder(romSystem))))romSnapshot=std::move(snapshot);
+                else {romSnapshot.reset();auto st=owned_store::read(storeFile);romMessage=st&&st->mode=="error"?st->detail:"ROM list unavailable; Start retries";}
+                romRow=std::clamp(romRow,0,std::max(0,romCount()-1));
+            }else{
+                auto st=owned_store::read(storeFile);
+                romMessage=st&&!st->detail.empty()?st->detail:ok?"ROM operation complete":"ROM operation failed";
+                romPending=romSystem.empty()?"all":romSystem;
+            }
+        }else if(mode==5){auto st=owned_store::read(storeFile);notice=st&&!st->detail.empty()?st->detail:ok?"Game files verified":"Store operation failed";}else if(ok&&mode==1){try{auto tmp=fs::path(catalog.string()+".next");auto fresh=readCatalog(tmp);fs::rename(tmp,catalog);entries=std::move(fresh);filter();notice="Catalogue updated";}catch(...){notice="Invalid new catalog - previous kept";}}else if(ok)notice=mode==4?"Sonic DX R12 ready; old binary saved":mode==3?"Package saved to downloads":(installKind=="Ready to run"?"Port installed - find it in Ports":"Port installed - add your own game files");else if(WIFEXITED(status)){
             switch(WEXITSTATUS(status)){
               case 2:notice="Invalid install path or package metadata";break;
               case 3:notice="Existing file or backup differs; kept untouched";break;
@@ -228,7 +346,11 @@ int main(int argc,char**argv){
               default:notice="Operation failed (code "+std::to_string(WEXITSTATUS(status))+"); previous data kept";
             }
         }else notice="Operation cancelled or interrupted";mode=0;}}
-        if(installing())notice="Installing with official PortMaster - please wait";
+        if(source==6&&job==0&&!romPending.empty()){
+            auto requestedList=std::move(romPending);romPending.clear();
+            if(startRom("rom-list",requestedList))romAction="rom-list";
+        }
+        if(installing()&&mode!=6)notice="Installing with official PortMaster - please wait";
         Uint32 now=SDL_GetTicks();
         if(linkReq&&(linkPoll||now-linkLastPoll>=1000)){
             if(auto st=handheld_link::status(linkDir,*linkReq))linkStat=std::move(st);
@@ -236,10 +358,101 @@ int main(int argc,char**argv){
         }
         aero::background(r,screenshot.empty()?now:3200);
         aero::windowPanel(r,10,7,620,53,true);
-        label(r,22,10,"AnberHub",3,ink);label(r,414,17,"RG40XX H / muOS",2,ink,18);
-        label(r,24,39,std::string(sectionNames[source])+"  /  "+std::to_string(visible.size())+" games"+(ready?"  - Ready only":"")+(query.empty()?"":"  - Search: "+query),1,quiet,65);
-        const int tabsX[]={12,91,197,306,400,523},tabsW[]={75,102,105,90,119,105};
-        for(int t=0;t<6;t++){aero::windowPanel(r,tabsX[t],68,tabsW[t],27,true);if(t==source)aero::explorerSelection(r,tabsX[t]+2,70,tabsW[t]-4,23,.85f);label(r,tabsX[t]+7,74,sectionNames[t],1,ink,15);}
+        label(r,22,10,"AnberHub",3,ink);label(r,414,17,source==6?"RG40XX / Linux":"RG40XX H / muOS",2,ink,18);
+        label(r,24,39,source==6?"ROMs  /  "+std::to_string(romSnapshot?romSnapshot->systems.size():0)+" platforms":std::string(sectionNames[source])+"  /  "+std::to_string(visible.size())+" games"+(ready?"  - Ready only":"")+(query.empty()?"":"  - Search: "+query),1,quiet,65);
+        const int tabsX[]={12,85,174,277,364,469,560},tabsW[]={69,85,99,83,101,87,68};
+        for(int t=0;t<7;t++){aero::windowPanel(r,tabsX[t],68,tabsW[t],27,true);if(t==source)aero::explorerSelection(r,tabsX[t]+2,70,tabsW[t]-4,23,.85f);label(r,tabsX[t]+7,74,sectionNames[t],1,ink,15);}
+
+        if(source==6){
+            aero::windowPanel(r,12,102,330,294);aero::windowPanel(r,354,102,274,294);
+            const rom_ui::System* sys=romSnapshot?romSnapshot->system(romSystem):nullptr;
+            if(romStage==0){
+                if(romSnapshot){
+                    int first=std::max(0,romRow-8);
+                    for(int i=0;i<9&&first+i<int(romSnapshot->systems.size());i++){
+                        int row=first+i,y=110+i*31;const auto& item=romSnapshot->systems[row];
+                        if(row==romRow)aero::explorerSelection(r,18,y-2,318,29,1.f);
+                        auto n=romSnapshot->eligible(item.id).size();
+                        label(r,26,y,item.name,2,ink,32);
+                        label(r,27,y+17,n?std::to_string(n)+" source(s)":"No sources",1,row==romRow?linkBlue:quiet,40);
+                    }
+                    if(romRow<int(romSnapshot->systems.size())){
+                        const auto& item=romSnapshot->systems[romRow];
+                        int y=123;for(const auto& line:wrap(item.name,28)){if(y>173)break;label(r,368,y,line,2,ink,28);y+=18;}
+                        label(r,368,184,"EMULATOR HINT",1,linkBlue,38);y=203;
+                        for(const auto& line:wrap(item.hint,38)){if(y>253)break;label(r,368,y,line,1,quiet,38);y+=16;}
+                        label(r,368,277,"Manage original ROM files",1,quiet,38);
+                        label(r,368,299,"No emulator is launched.",1,quiet,38);
+                        label(r,368,356,"A: OPEN PLATFORM",2,linkBlue,25);
+                    }
+                }else label(r,26,125,"ROM LIBRARY UNAVAILABLE",2,quiet,32);
+            }else{
+                bool sources=romStage==2||romStage==3||romStage==4;
+                static const std::vector<rom_ui::Rom> noFiles;const auto& files=romSnapshot?romSnapshot->files(romSystem):noFiles;
+                auto providers=romSnapshot?romSnapshot->eligible(romSystem):std::vector<rom_ui::Source>{};
+                int count=1+int(sources?providers.size():files.size()),first=std::max(0,romRow-8);
+                for(int i=0;i<9&&first+i<count;i++){
+                    int row=first+i,y=110+i*31;
+                    if(row==romRow)aero::explorerSelection(r,18,y-2,318,29,1.f);
+                    std::string name=row==0?(sources?"+ Import JSON source":"+ Get ROM from source"):sources?providers[row-1].name:rom_ui::filename_label(files[row-1].name);
+                    std::string subtitle=row==0?(sources?"From your local file or HTTPS":"Choose an authorized source"):sources?providers[row-1].id:rom_ui::size_text(files[row-1].size);
+                    label(r,26,y,name,2,ink,32);label(r,27,y+17,subtitle,1,row==romRow?linkBlue:quiet,40);
+                }
+                std::string title=sys?sys->name:romSystem;int y=115;
+                for(const auto& line:wrap(title,28)){if(y>160)break;label(r,368,y,line,2,ink,28);y+=18;}
+                if(romSnapshot&&romSnapshot->folder(romSystem)){
+                    const auto* folder=romSnapshot->folder(romSystem);
+                    label(r,368,163,folder->fallback?"FALLBACK FOLDER (app only)":"ROM FOLDER",1,linkBlue,38);y=181;
+                    for(const auto& line:wrap(folder->path,38)){if(y>245)break;label(r,368,y,line,1,quiet,38);y+=16;}
+                }else label(r,368,181,"ROM folder not available",1,quiet,38);
+                label(r,368,267,std::to_string(files.size())+" installed file(s)",1,quiet,38);
+                label(r,368,287,std::to_string(providers.size())+" available source(s)",1,quiet,38);
+                if(providers.empty())label(r,368,310,"Import your own source JSON.",1,quiet,38);
+                label(r,368,347,sources?"A: OPEN / IMPORT":"A: CHOOSE SOURCE",2,linkBlue,26);
+                if(!sources&&romRow>0)label(r,368,371,"Y: Remove selected file",1,linkBlue,38);
+            }
+            aero::divider(r,12,407,616);
+            label(r,14,418,romMessage.empty()?(romStage==0?"A OPEN PLATFORM  START REFRESH  B BACK":romStage==1?"A GET ROM  Y DELETE FILE  START REFRESH  B BACK":"A USE SOURCE / IMPORT  B BACK"):romMessage,1,romMessage.empty()?light:accent,100);
+            aero::windowPanel(r,12,433,616,40,true);
+            label(r,24,436,"D-pad: Select    LB/RB: Page    A: Select    B: Back",1,ink,85);
+            label(r,24,452,"Only files you own or may download. No saves or emulators.",1,quiet,90);
+            if(romStage==3){
+                aero::modal(r,38,53,564,382);
+                label(r,58,70,romImport?"IMPORT ROM SOURCE JSON":"ENTER GAME PAGE URL",2,light);
+                label(r,58,97,romImport?"local = sources.import.json; or HTTPS JSON file.":"Explicit HTTPS URL for the selected source.",1,muted,80);
+                aero::windowPanel(r,57,116,526,51,true);
+                auto shown=romEditValue.size()>72?romEditValue.substr(romEditValue.size()-72):romEditValue;
+                label(r,66,128,shown,1,ink,76);
+                for(int i=0;i<int(romKeys.size());++i){
+                    int x=59+i%12*43,y2=181+i/12*30;
+                    if(i==romKey)aero::explorerSelection(r,x,y2,40,28,1.f);
+                    label(r,x+13,y2+4,std::string(1,romKeys[i]),2,i==romKey?ink:light);
+                }
+                label(r,58,374,romMessage.empty()?"A TYPE  Y ERASE  START CONTINUE  B CANCEL":romMessage,1,accent,80);
+                label(r,58,398,"USB keyboard works. F5 continues, Backspace erases.",1,muted,85);
+            }
+            if(romStage==4||romStage==5){
+                bool deleting=romStage==5;
+                aero::modal(r,50,112,540,272);
+                label(r,68,129,deleting?"DELETE THIS ROM FILE?":"DOWNLOAD AUTHORIZED ROM?",2,light);
+                label(r,68,156,sys?sys->name:romSystem,1,muted,80);
+                auto detail=deleting?rom_ui::filename_label(romDeleteName):romSourceId;
+                for(size_t offset=0;offset<detail.size();offset+=80)
+                    label(r,68,182+int(offset/80)*18,detail.substr(offset,80),1,accent,80);
+                label(r,68,263,deleting?"Only the named ROM is removed. Saves are kept.":"Only install files you own or are entitled to download.",1,muted,84);
+                if(deleting&&detail!=romDeleteName)label(r,68,285,"Non-ASCII bytes shown as hexadecimal escapes.",1,muted,84);
+                label(r,68,332,"A CONFIRM   B BACK",2,accent);
+            }
+            if((job>0&&mode==6)||!romPending.empty()){
+                bool listing=romAction=="rom-list"||!romPending.empty();
+                aero::modal(r,44,138,552,200);
+                label(r,64,158,listing?"REFRESHING ROM LIBRARY":"ROM OPERATION",2,light);
+                auto st=listing?std::optional<owned_store::Status>{}:owned_store::read(storeFile);
+                label(r,64,197,listing?"Checking configured systems and files...":st?st->detail:"Starting local ROM helper...",1,accent,85);
+                label(r,64,242,listing?"No network activity for listing.":st&&st->mode=="installing"?"Do not power off while installing.":"Only the selected ROM operation is running.",1,muted,85);
+                label(r,64,280,romAction=="rom-delete"||(st&&st->mode=="installing")?"Please wait.": "B: Cancel",1,muted,85);
+            }
+        }else{
         aero::windowPanel(r,12,102,330,294);aero::windowPanel(r,354,102,274,294);
         if(top!=lastTop||source!=lastSource){motion.reset(108+(selected-top)*31,now);lastTop=top;lastSource=source;}else motion.target(108+(selected-top)*31,now);
         if(!visible.empty())aero::explorerSelection(r,18,motion.pixel(now),318,29,motion.activity(now));
@@ -321,6 +534,7 @@ int main(int argc,char**argv){
             label(r,68,227,"On your PC: open AnberHub Link and approve the transfer.",1,muted,80);
             label(r,68,249,linkActive()?"The old request stops when the PC sees the replacement.":"Uses your own files. Install the port with A first.",1,muted,85);
             label(r,68,283,"A CONFIRM   B BACK",2,accent);
+        }
         }
         if(!screenshot.empty()){SDL_Surface*s=SDL_CreateRGBSurfaceWithFormat(0,640,480,32,SDL_PIXELFORMAT_ARGB8888);if(s){SDL_RenderReadPixels(r,nullptr,SDL_PIXELFORMAT_ARGB8888,s->pixels,s->pitch);SDL_SaveBMP(s,screenshot.c_str());SDL_FreeSurface(s);}break;}
         SDL_RenderPresent(r);SDL_Delay(16);

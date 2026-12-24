@@ -71,7 +71,8 @@ d=pathlib.Path(a[a.index('-dir')+1]);(d/'Data.rsdk').write_bytes(b'synthetic aut
     def test_bad_zip_and_url(self):
         for url in ('http://example.test/a.zip','file:///tmp/a.zip','https://user:pass@example.test/a.zip','https://example.test/a.zip?token=abc','https://example.test/a.zip#frag'):
             with self.assertRaises(ValueError):s.custom_url(url)
-        self.assertEqual(s.custom_url('https://example.test:8443/data/a.zip'),'https://example.test:8443/data/a.zip')
+        with self.assertRaises(ValueError):s.custom_url('https://example.test:8443/data/a.zip')
+        self.assertEqual(s.custom_url('https://example.test:443/data/a.zip'),'https://example.test:443/data/a.zip')
         for n,names in enumerate((['../outside'],['/absolute'],['C:/absolute'],['foo\\bar'],['a','A'])):
             zpath=self.root/f'bad{n}.zip';out=self.root/f'out{n}';out.mkdir()
             with zipfile.ZipFile(zpath,'w') as z:

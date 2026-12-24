@@ -60,6 +60,28 @@ Select a supported installed PortMaster game, press Y, choose My sources, then A
 
 See [provider configuration and ARM64 build instructions](docs/PROVIDERS.md). Import your own `sources.import.json` or a direct HTTPS JSON address. The `examples/sources.json` templates are opt-in only, contain no credentials or game links, and are not installed automatically. The neutral HTTP engine supports bounded multi-hop resolution, explicitly allowed hosts, ZIP and optional 7z/RAR via system libarchive. Existing direct ZIP, Steam, local original files and Windows Link paths remain unchanged.
 
+### 0.2.2 review fixes (unpublished)
+
+- Provider parsing ignores unmatched optional regex captures, accepts empty local configurations and boolean HTML attributes, and rejects control characters in labels. Exact allowed HTTPS hosts and TLS verification remain mandatory. Public-address fallback handles unavailable IPv6/IPv4 endpoints; configured Referer is limited to allowed HTTPS hosts with query removed, while cookies stay on the base host only.
+- Direct ZIP addresses and redirects require HTTPS port 443. Downloads have a two-hour limit and ZIP magic is checked before unpacking. ZIP central-directory limits are validated independently of private Python APIs. Optional libarchive formats are detected individually; decompression runs with a 384 MiB memory limit and ten-minute deadline.
+- The one-use local bridge tolerates unrelated requests within its five-second deadline; input, token, approved target and atomic install checks remain in force. Missing provider configurations no longer create destination folders. QR collection tolerates terminal colors and blank lines; status errors use fixed messages without credentials or paths.
+- No new dependencies, update format changes or packaged game data. Third-party sites, actual RAR archives, Steam account sign-in and a physical muOS device remain unverified in this review. Importing an empty config is a no-op merge; to clear the local list, edit the active sources.json to contain an empty sources array.
+
+### 0.2.2 declarative POST preview (unpublished)
+
+- Opt-in `ajax_steps` supports up to four form-encoded POST requests for documented, authorized source APIs when ordinary HTML resolution finds no link.
+- Responses are bounded to 2 MiB; JSON validation, scoped captures, cancellable 0-60 second waits, HTTPS host checks and separate request budgets protect the resolver. Only same-host method-preserving HTTP 307/308 redirects are accepted; ambiguous 301/302/303 fail closed and form data cannot be forwarded off-host. Server-imposed waits are respected; no browser, script execution, cookie jar or login bypass.
+- Existing GET sources and local source settings remain unchanged. No updater-format changes or new dependencies. Only use APIs the provider authorizes you to automate; game ownership alone does not authorize downloading from unrelated sources. No third-party service was contacted for testing.
+
+### 0.2.2 ROM library preview (unpublished)
+
+- A separate ROMs tab lists emulator platforms, locally installed ROM files, and compatible user-defined source configurations. PortMaster, OldBits, Steam/GOG and the existing per-game source lists keep their previous workflows.
+- The system registry describes safe relative folder aliases, file extensions, archive policies and size limits. AnberHub chooses an existing ROM root, or uses its private `anberhub/roms` fallback with an explicit warning. That fallback may require manual firmware configuration.
+- Source files use the same validated `sources.json` schema, with optional `system` (for example `psx`). Add an authorized provider, select the platform and enter the game page URL explicitly. No source-specific parser or real ROM endpoint ships with AnberHub.
+- Downloads are staged and verified, up to 8 GiB compressed and expanded and up to eight matching files per installation. Existing content and saves are never overwritten. Arcade ROM sets remain intact rather than being flattened. AnberHub does not start emulators.
+- AnberHub не поставляет ROM-файлы и не настраивает источники; пользователь сам добавляет источники и отвечает за соблюдение их правил.
+- See [ROM library setup and limits](docs/ROMS.md). Real hardware firmware scanner behavior and external source APIs remain unverified.
+
 ## Next milestones
 
 - Real hardware controls, network, install/runtime integration and thermal/memory verification.

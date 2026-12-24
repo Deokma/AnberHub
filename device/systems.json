@@ -1,0 +1,492 @@
+{
+  "systems": [
+    {
+      "id": "nes",
+      "name": "Nintendo NES",
+      "folder_candidates": [
+        "nes",
+        "famicom"
+      ],
+      "extensions": [
+        ".nes",
+        ".fds",
+        ".unf",
+        ".unif",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Nestopia / FCEUmm",
+      "max_size_mb": 64
+    },
+    {
+      "id": "snes",
+      "name": "Super Nintendo",
+      "folder_candidates": [
+        "snes",
+        "sfc",
+        "superfamicom"
+      ],
+      "extensions": [
+        ".sfc",
+        ".smc",
+        ".fig",
+        ".swc",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Snes9x",
+      "max_size_mb": 64
+    },
+    {
+      "id": "gb",
+      "name": "Game Boy",
+      "folder_candidates": [
+        "gb"
+      ],
+      "extensions": [
+        ".gb",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Gambatte",
+      "max_size_mb": 32
+    },
+    {
+      "id": "gbc",
+      "name": "Game Boy Color",
+      "folder_candidates": [
+        "gbc"
+      ],
+      "extensions": [
+        ".gbc",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Gambatte",
+      "max_size_mb": 32
+    },
+    {
+      "id": "gba",
+      "name": "Game Boy Advance",
+      "folder_candidates": [
+        "gba"
+      ],
+      "extensions": [
+        ".gba",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "mGBA",
+      "max_size_mb": 64
+    },
+    {
+      "id": "megadrive",
+      "name": "Mega Drive / Genesis",
+      "folder_candidates": [
+        "megadrive",
+        "genesis"
+      ],
+      "extensions": [
+        ".md",
+        ".gen",
+        ".smd",
+        ".bin",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Genesis Plus GX",
+      "max_size_mb": 128
+    },
+    {
+      "id": "segacd",
+      "name": "Sega CD",
+      "folder_candidates": [
+        "segacd",
+        "megacd"
+      ],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".bin",
+        ".iso",
+        ".img",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Genesis Plus GX",
+      "max_size_mb": 1024
+    },
+    {
+      "id": "sega32x",
+      "name": "Sega 32X",
+      "folder_candidates": [
+        "sega32x",
+        "32x"
+      ],
+      "extensions": [
+        ".32x",
+        ".bin",
+        ".md",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "PicoDrive",
+      "max_size_mb": 128
+    },
+    {
+      "id": "psx",
+      "name": "PlayStation 1",
+      "folder_candidates": [
+        "psx",
+        "ps1",
+        "playstation"
+      ],
+      "extensions": [
+        ".chd",
+        ".cue",
+        ".bin",
+        ".iso",
+        ".img",
+        ".pbp",
+        ".m3u",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "PCSX ReARMed",
+      "max_size_mb": 1024
+    },
+    {
+      "id": "nds",
+      "name": "Nintendo DS",
+      "folder_candidates": [
+        "nds",
+        "nintendods"
+      ],
+      "extensions": [
+        ".nds",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "melonDS",
+      "max_size_mb": 512
+    },
+    {
+      "id": "psp",
+      "name": "PlayStation Portable",
+      "folder_candidates": [
+        "psp"
+      ],
+      "extensions": [
+        ".iso",
+        ".cso",
+        ".pbp",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "PPSSPP",
+      "max_size_mb": 2048
+    },
+    {
+      "id": "n64",
+      "name": "Nintendo 64",
+      "folder_candidates": [
+        "n64"
+      ],
+      "extensions": [
+        ".n64",
+        ".z64",
+        ".v64",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Mupen64Plus",
+      "max_size_mb": 256
+    },
+    {
+      "id": "dreamcast",
+      "name": "Dreamcast",
+      "folder_candidates": [
+        "dreamcast",
+        "dc"
+      ],
+      "extensions": [
+        ".chd",
+        ".gdi",
+        ".cdi",
+        ".cue",
+        ".bin",
+        ".raw",
+        ".iso",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Flycast",
+      "max_size_mb": 2048
+    },
+    {
+      "id": "mame",
+      "name": "MAME",
+      "folder_candidates": [
+        "mame"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z"
+      ],
+      "archive_extensions": [],
+      "emulator_hint": "MAME",
+      "max_size_mb": 1024
+    },
+    {
+      "id": "fbneo",
+      "name": "FinalBurn Neo",
+      "folder_candidates": [
+        "fbneo",
+        "fba"
+      ],
+      "extensions": [
+        ".zip",
+        ".7z"
+      ],
+      "archive_extensions": [],
+      "emulator_hint": "FinalBurn Neo",
+      "max_size_mb": 1024
+    },
+    {
+      "id": "pico8",
+      "name": "PICO-8",
+      "folder_candidates": [
+        "pico-8",
+        "pico8"
+      ],
+      "extensions": [
+        ".p8",
+        ".p8.png",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "PICO-8 / Fake-08",
+      "max_size_mb": 16
+    },
+    {
+      "id": "scummvm",
+      "name": "ScummVM",
+      "folder_candidates": [
+        "scummvm"
+      ],
+      "extensions": [
+        ".scummvm",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "ScummVM",
+      "max_size_mb": 16
+    },
+    {
+      "id": "doom",
+      "name": "Doom",
+      "folder_candidates": [
+        "doom"
+      ],
+      "extensions": [
+        ".wad",
+        ".iwad",
+        ".pwad",
+        ".pk3",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "PrBoom / GZDoom",
+      "max_size_mb": 512
+    },
+    {
+      "id": "pcengine",
+      "name": "PC Engine / TurboGrafx-16",
+      "folder_candidates": [
+        "pcengine",
+        "tg16"
+      ],
+      "extensions": [
+        ".pce",
+        ".sgx",
+        ".chd",
+        ".cue",
+        ".bin",
+        ".iso",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Beetle PCE",
+      "max_size_mb": 1024
+    },
+    {
+      "id": "ngpc",
+      "name": "Neo Geo Pocket",
+      "folder_candidates": [
+        "ngpc",
+        "ngp"
+      ],
+      "extensions": [
+        ".ngp",
+        ".ngc",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Beetle NeoPop",
+      "max_size_mb": 64
+    },
+    {
+      "id": "wonderswan",
+      "name": "WonderSwan",
+      "folder_candidates": [
+        "wonderswan",
+        "ws",
+        "wsc"
+      ],
+      "extensions": [
+        ".ws",
+        ".wsc",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Beetle Cygne",
+      "max_size_mb": 64
+    },
+    {
+      "id": "vb",
+      "name": "Virtual Boy",
+      "folder_candidates": [
+        "vb",
+        "virtualboy"
+      ],
+      "extensions": [
+        ".vb",
+        ".vboy",
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "archive_extensions": [
+        ".zip",
+        ".7z",
+        ".rar"
+      ],
+      "emulator_hint": "Beetle VB",
+      "max_size_mb": 64
+    }
+  ]
+}

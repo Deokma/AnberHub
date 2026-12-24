@@ -16,8 +16,11 @@ def main():
     # three-member updater format. No game files or downloaded store clients are bundled.
     buffer=io.BytesIO()
     with zipfile.ZipFile(buffer,"w",compression=zipfile.ZIP_DEFLATED) as store:
-        store.writestr("__main__.py",(ROOT/"device/store_install.py").read_bytes())
-        for module in ("providers.py","archive_reader.py","source_bridge.py"):
+        # Keep the existing three-entry outer update archive; importable modules and
+        # the default system registry are embedded in its manage.sh Python payload.
+        store.writestr("__main__.py","import sys\nfrom store_install import main\nraise SystemExit(main(sys.argv[1:]))\n")
+        for module in ("store_install.py","providers.py","archive_reader.py","source_bridge.py",
+                       "systems.py","systems.json","rom_install.py","rom_sources.py"):
             store.writestr(module,(ROOT/"device"/module).read_bytes())
         for module in ("recipes.py","link_core.py","store_discovery.py","transport.py"):
             store.writestr(module,(ROOT/"link"/module).read_bytes())

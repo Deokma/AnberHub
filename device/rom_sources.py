@@ -1,0 +1,167 @@
+"""Neutral, opt-in ROM source management for authorized files only."""
+import os
+import re
+import tempfile
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+import providers
+import source_bridge
+import systems
+import rom_install
+
+LIST_FILE='.rom-list.tsv'
+MAX_LIST_BYTES=2*1024*1024
+MAX_BASENAME_BYTES=255
+
+
+def selected_system(app,system_id):
+    available=systems.load_systems(app)
+    if not isinstance(system_id,str) or system_id not in available:
+        raise ValueError('Unknown system')
+    return available[system_id]
+
+
+def _configs(app,required=False):
+    path=app/'sources.json'
+    if not path.exists() and not path.is_symlink():
+        if required:raise ValueError('Import sources.json first')
+        return {}
+    return providers.load_configs(path)
+
+
+def _eligible(config,system_id):
+    return not config.get('system') or config['system']==system_id
+
+
+def _safe_field(value,limit=4096):
+    if not isinstance(value,str) or len(value.encode('utf-8'))>limit:
+        return False
+    return not any(ord(ch)<32 or 127<=ord(ch)<=159 or ord(ch) in (0x2028,0x2029) for ch in value)
+
+
+def _filename(url,system):
+    # The final URL path, not Content-Disposition or a query string, supplies a filename.
+    # Percent decoding happens once and may not introduce a path separator or control characters.
+    name=unquote(urlsplit(url).path.rsplit('/',1)[-1],errors='strict')
+    if (not name or name.startswith('.') or name.endswith(('.', ' '))
+            or any(ch in name for ch in '/\\:') or not _safe_field(name,MAX_BASENAME_BYTES)):
+        raise ValueError('Invalid ROM filename')
+    extensions=set(system['extensions'])|set(system['archive_extensions'])
+    if not systems.extension(name,extensions):
+        raise ValueError('Unsupported ROM extension')
+    return name
+
+
+def accepts_url(url,system):
+    try:
+        _filename(url,system)
+        return True
+    except (ValueError,UnicodeError):
+        return False
+
+
+def write_list(app,system_id,status):
+    status.write('checking','Reading ROM platforms')
+    registry=systems.load_systems(app)
+    if system_id!='all' and system_id not in registry:
+        raise ValueError('Unknown system')
+    rows=['ANBERHUB-ROMS\t1']
+    used=len(rows[0])+1
+    def add(*fields):
+        nonlocal used
+        # The file protocol is deliberately not allowed to publish source URLs, cookies,
+        # parser templates or any provider credentials.
+        if not all(_safe_field(x) for x in fields):
+            raise ValueError('Invalid ROM list')
+        row='\t'.join(fields)
+        used+=len(row.encode('utf-8'))+1
+        if used>MAX_LIST_BYTES or len(rows)>=8192:
+            raise ValueError('Invalid ROM list')
+        rows.append(row)
+    for sid,system in registry.items():
+        add('system',sid,system['name'],system['emulator_hint'])
+    for cid,config in _configs(app).items():
+        if system_id=='all' or _eligible(config,system_id):
+            add('source',cid,config['name'],config.get('system',''))
+    if system_id!='all':
+        target,fallback=systems.rom_target(app,system_id,create=False)
+        add('path',system_id,str(target),'1' if fallback else '0')
+        for basename,size in rom_install.list_roms(app,system_id):
+            if not _safe_field(basename,MAX_BASENAME_BYTES):
+                continue
+            add('rom',system_id,basename,str(size))
+    destination=app/LIST_FILE
+    if destination.is_symlink():
+        raise ValueError('Unsafe status path')
+    data=('\n'.join(rows)+'\n').encode('utf-8')
+    if len(data)>MAX_LIST_BYTES:
+        raise ValueError('Invalid ROM list')
+    fd,tmp=tempfile.mkstemp(prefix='.rom-list-',dir=app)
+    try:
+        with os.fdopen(fd,'wb') as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp,destination)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    status.write('complete','ROM platforms ready')
+
+
+def download(app,system_id,status,spec,stream):
+    system=selected_system(app,system_id)
+    match=re.fullmatch(r'parser:([a-z0-9][a-z0-9_-]{0,39})\|(.{1,512})',spec or '')
+    if not match:
+        raise ValueError('Invalid saved parser source')
+    cfgid,gameurl=match.groups()
+    config=_configs(app,required=True).get(cfgid)
+    if config is None:
+        raise ValueError('Source ID not present in sources.json')
+    if not _eligible(config,system_id):
+        raise ValueError('ROM source does not match system')
+    # Explicit URL only; no guessed game slug or default source.
+    providers.exact_url(gameurl,config)
+    if providers.parts(gameurl).query:
+        raise ValueError('Enter source URL without query parameters')
+    approved={'operation':'rom','sourceConfig':cfgid,'gameUrl':gameurl,'targetDir':system_id}
+    def install(req):
+        if req!=approved:
+            raise ValueError('Unknown install target')
+        client=providers.Client(config)
+        resolved=providers.resolve(config,req['gameUrl'],client,
+          lambda detail:status.write('checking',detail),accept_url=lambda url:accepts_url(url,system))
+        providers.exact_url(resolved,config)
+        # ROM destination is chosen from trusted platform data, never from a URL.
+        with tempfile.TemporaryDirectory(prefix='.rom-download-',dir=app) as td:
+            archive=Path(td)/'source.download'
+            status.write('downloading','Downloading your ROM file')
+            with client.get(resolved) as (final,response):
+                providers.exact_url(final,config)
+                filename=_filename(final,system)
+                mime=response.getheader('Content-Type','').lower()
+                if 'text/html' in mime or 'application/xhtml' in mime:
+                    raise ValueError('Source returned HTML instead of a ROM file')
+                stream(response,archive,status)
+            status.write('checking','Validating ROM archive or file')
+            return rom_install.rom_install(archive,app,system_id,status,filename=filename)
+    return source_bridge.run(approved,install)
+
+
+def dispatch(action,app,system_id,status,value=None,*,stream,import_config):
+    if action=='rom-list':
+        return write_list(app,system_id,status)
+    if action=='rom-config':
+        if system_id!='all':
+            selected_system(app,system_id)
+        return import_config(app,status,value)
+    if action=='rom':
+        return download(app,system_id,status,value,stream)
+    if action=='rom-delete':
+        selected_system(app,system_id)
+        # The native UI explicitly confirms a single selected file deletion.
+        rom_install.delete_rom(app,system_id,value)
+        status.write('complete','Selected ROM removed')
+        return
+    raise ValueError('Unsupported store')
