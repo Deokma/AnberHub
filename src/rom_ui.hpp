@@ -92,8 +92,10 @@ inline std::optional<Snapshot> read(const fs::path& app){
 inline std::string filename_label(const std::string& name){
     constexpr char hex[]="0123456789ABCDEF";
     std::string result;
-    for(unsigned char c:name){
+    for(size_t i=0;i<name.size();++i){
+        unsigned char c=name[i],d=i+1<name.size()?name[i+1]:0;
         if(c>=32&&c<127)result+=char(c);
+        else if((c==0xD0&&(d==0x81||(d>=0x90&&d<=0xBF)))||(c==0xD1&&((d>=0x80&&d<=0x8F)||d==0x91))){result+=char(c);result+=char(d);++i;}
         else {result+="\\x";result+=hex[c>>4];result+=hex[c&15];}
     }
     return result;

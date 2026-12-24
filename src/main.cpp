@@ -86,26 +86,26 @@ static bool ownDownload(const Entry& e){
 }
 struct Color{Uint8 r,g,b;};
 static constexpr Color light{235,249,255}, muted{168,205,229}, accent{155,233,255}, ink{25,59,84}, quiet{65,99,122}, linkBlue{16,92,139};
-static std::string displayText(const std::string& in){std::string s;for(unsigned char c:in){if(c>=32&&c<127)s.push_back(static_cast<char>(c));else if((c&0xc0)!=0x80)s+='?';}return s;}
-static std::string asciiUpper(const std::string& in){std::string s;for(unsigned char c:in){if(c<128)s.push_back(static_cast<char>(std::toupper(c)));else if((c&0xc0)!=0x80)s+='?';}return s;}
+static std::string displayText(const std::string& in){std::string s;for(unsigned char c:in)s.push_back(c<32||c==127?'?':static_cast<char>(c));return s;}
+static size_t charEnd(const std::string&s,size_t i){++i;while(i<s.size()&&(s[i]&0xC0)==0x80)++i;return i;}
+static void popChar(std::string&s){while(!s.empty()&&(s.back()&0xC0)==0x80)s.pop_back();if(!s.empty())s.pop_back();}
 static void label(SDL_Renderer* r,int x,int y,const std::string& str,int scale,Color color,int maxChars=80){
-    auto s=displayText(str);if(static_cast<int>(s.size())>maxChars)s=s.substr(0,std::max(0,maxChars-3))+"...";
+    auto s=displayText(str);if(static_cast<int>(s.size())>maxChars){size_t c=std::max(0,maxChars-3);while(c&&(s[c]&0xC0)==0x80)--c;s=s.substr(0,c)+"...";}
     hubfont::draw(r,x,y,s,scale,color.r,color.g,color.b);
 }
-static std::vector<std::string> wrap(std::string s,size_t n){std::vector<std::string> v;s=displayText(s);while(s.size()>n){auto i=s.rfind(' ',n);if(i==std::string::npos||i==0)i=n;v.push_back(s.substr(0,i));s.erase(0,i+(s[i]==' '?1:0));}if(!s.empty())v.push_back(s);return v;}
 namespace layout {
 constexpr int margin=16, full=608, contentY=80, contentH=320;
 constexpr int listX=16,listW=320,detailX=348,detailW=276;
-constexpr int rowX=24,rowW=304,rowY=108,rowH=36,rows=8;
+constexpr int rowX=24,rowW=304,rowY=108,rowH=40,rows=7;
 constexpr int detailLeft=360,detailInner=252,actionH=32,actionY=328,secondY=364;
 }
 static int textWidth(const std::string& value,int scale){
     const auto& f=hubfont::fonts[std::clamp(scale-1,0,2)];
-    int n=0;for(unsigned char ch:displayText(value))n+=f.adv[ch-32];return n;
+    int n=0;auto t=displayText(value);for(size_t i=0;i<t.size();)n+=f.adv[hubfont::glyph(hubfont::next(t,i))];return n;
 }
 static std::string cropped(const std::string& value,int scale,int width){
     auto text=displayText(value);
-    if(textWidth(text,scale)>width-3){while(!text.empty()&&textWidth(text+"...",scale)>width-3)text.pop_back();text+="...";}
+    if(textWidth(text,scale)>width-3){while(!text.empty()&&textWidth(text+"...",scale)>width-3)popChar(text);text+="...";}
     return text;
 }
 static void fit(SDL_Renderer* r,int x,int y,const std::string& value,int scale,Color c,int width){
@@ -120,7 +120,7 @@ static void centerText(SDL_Renderer* r,int x,int y,int w,const std::string& valu
 static std::vector<std::string> wrapPixels(const std::string& value,int scale,int width,bool preserve=false){
     std::vector<std::string> out;auto text=displayText(value);
     while(!text.empty()){
-        size_t end=1;while(end<text.size()&&textWidth(text.substr(0,end+1),scale)<=width-3)++end;
+        size_t end=charEnd(text,0);while(end<text.size()&&textWidth(text.substr(0,charEnd(text,end)),scale)<=width-3)end=charEnd(text,end);
         if(!preserve&&end<text.size()){auto space=text.rfind(' ',end);if(space!=std::string::npos&&space>0)end=space;else if(!value.empty()&&value[0]=='/'){auto slash=text.rfind('/',end-1);if(slash!=std::string::npos&&slash>0)end=slash+1;}}
         out.push_back(text.substr(0,end));text.erase(0,end);
         if(!preserve&&!text.empty()&&text.front()==' ')text.erase(0,1);
@@ -142,7 +142,7 @@ static void button(SDL_Renderer* r,int x,int y,int w,int h,const std::string& ke
 }
 static void listRow(SDL_Renderer* r,int y,const std::string& title,const std::string& subtitle,bool selected){
     fit(r,layout::rowX+8,y+1,title,2,ink,layout::rowW-16);
-    fit(r,layout::rowX+8,y+19,subtitle,1,selected?linkBlue:quiet,layout::rowW-16);
+    fit(r,layout::rowX+8,y+21,subtitle,1,subtitle=="Playable"?Color{24,105,60}:selected?linkBlue:quiet,layout::rowW-16);
 }
 static void listPanel(SDL_Renderer* r,const std::string& title,const std::string& count){
     aero::windowPanel(r,layout::listX,layout::contentY,layout::listW,layout::contentH);
@@ -223,7 +223,7 @@ int main(int argc,char**argv){
     if(screenshot.empty())loader=std::make_unique<artwork::Loader>(catalog.parent_path()/"artwork-cache");
     else if(!artFixture.empty()){auto im=artwork::decode(artFixture);if(!im.w){std::cerr<<"Invalid artwork fixture\n";return 3;}art.set(r,im,0);}
     std::vector<size_t> visible;int source=sourceIndex(initialSource),selected=0,top=0;aero::SelectionMotion motion;int lastTop=-1,lastSource=-1;bool ready=false,running=true,confirm=false;std::string query,notice,detailId;bool home=initialSource.empty()&&!returned;int homePage=0,homeRow=0,oldRow=0,settingsRow=0,optionRow=0,searchKey=0;bool browseOptions=false,searchEdit=false;std::string searchDraft;const std::string searchKeys="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_./&!";Uint32 detailStart=0;pid_t job=0;int mode=0;
-    auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(!inSection(e,source))continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&asciiUpper(e.title).find(asciiUpper(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
+    auto filter=[&](){visible.clear();for(size_t i=0;i<entries.size();i++){const auto&e=entries[i];if(!inSection(e,source))continue;if(ready&&e.kind!="Ready to run")continue;if(!query.empty()&&ui_ux::searchFold(e.title).find(ui_ux::searchFold(query))==std::string::npos)continue;visible.push_back(i);}selected=0;top=0;};
     fs::path hub=localhub::find(catalog);bool openHub=false;std::string hubSelection,hubReturnSection;
     if(returned)notice=hubError?"OldBits Hub closed with an error":"Returned from OldBits Hub";
     filter();if(!initialSelected.empty())for(size_t i=0;i<visible.size();i++)if(entries[visible[i]].id==initialSelected){selected=int(i);top=std::max(0,selected-(layout::rows-1));break;}SDL_StartTextInput();if(screenshot.empty()&&!returned&&source!=6&&fs::is_regular_file(manager)){job=spawn({"/bin/sh",manager.string(),"refresh",catalog.string()});mode=1;if(job>0)notice="Refreshing catalogue...";}
@@ -255,7 +255,7 @@ int main(int argc,char**argv){
     std::string romSystem,romSourceId,romEditValue,romDeleteName,romMessage,romPending,romAction;
     int romStage=0,romRow=0,romSystemRow=0,romKey=0;bool romImport=false,romUpper=false,romSearch=false;int romReturnStage=2,romSearchKey=0;
     std::string romQuery,romSearchDraft;std::vector<rom_ui::Rom> romFiles;
-    auto filterRomFiles=[&](){romFiles.clear();if(romSnapshot){const auto& files=romSnapshot->files(romSystem);const auto q=asciiUpper(romQuery);for(const auto& f:files)if(q.empty()||asciiUpper(f.name).find(q)!=std::string::npos)romFiles.push_back(f);}};
+    auto filterRomFiles=[&](){romFiles.clear();if(romSnapshot){const auto& files=romSnapshot->files(romSystem);const auto q=ui_ux::searchFold(romQuery);for(const auto& f:files)if(q.empty()||ui_ux::searchFold(f.name).find(q)!=std::string::npos)romFiles.push_back(f);}};
     const auto romPorts=autoinstall.empty()?linkDir:autoinstall.parent_path();
     const auto& romKeys=urlKeys;
     auto romEnter=[&](){
@@ -302,7 +302,7 @@ int main(int argc,char**argv){
             if(action==6){romSearch=false;return;}
             romSearchKey=ui_ux::moveKey(romSearchKey,action,int(searchKeys.size()),10);
             if(action==5&&romSearchDraft.size()<64)romSearchDraft+=searchKeys[romSearchKey];
-            if(action==8&&!romSearchDraft.empty())romSearchDraft.pop_back();
+            if(action==8&&!romSearchDraft.empty())ui_ux::eraseSearch(romSearchDraft);
             if(action==7){romQuery=romSearchDraft;filterRomFiles();romRow=0;romSearch=false;romMessage.clear();}
             return;
         }
@@ -440,7 +440,7 @@ int main(int argc,char**argv){
             if(action==9)searchKey=(searchKey+int(searchKeys.size())-1)%int(searchKeys.size());
             if(action==4||action==11)searchKey=(searchKey+1)%int(searchKeys.size());
             if(action==5&&searchDraft.size()<64)searchDraft+=searchKeys[searchKey];
-            if(action==8&&!searchDraft.empty())searchDraft.pop_back();
+            if(action==8&&!searchDraft.empty())ui_ux::eraseSearch(searchDraft);
             if(action==7){query=searchDraft;filter();searchEdit=false;browseOptions=false;}return;
         }
         if(browseOptions){
@@ -470,8 +470,8 @@ int main(int argc,char**argv){
     };
     while(running){
         SDL_Event ev;while(SDL_PollEvent(&ev)){if(ev.type==SDL_QUIT){if(installing()){if(mode==6)romMessage="Installing ROM - please wait";else notice="Installing with PortMaster - please wait";}else running=false;}
-            if(ev.type==SDL_TEXTINPUT){if(home){}else if(searchEdit){for(const char* c=ev.text.text;*c&&searchDraft.size()<64;++c)if(*c>=32&&*c<=126)searchDraft+=*c;}else if(source==6){if(romSearch){for(const char* c=ev.text.text;*c&&romSearchDraft.size()<64;++c)if(*c>=32&&*c<=126)romSearchDraft+=*c;}else if(romStage==3)for(const char* c=ev.text.text;*c;++c)ui_ux::append(romEditValue,*c);}else if(customEdit){for(const char* c=ev.text.text;*c;++c)ui_ux::append(customUrl,*c);}else if(!browseOptions&&!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&query.size()<64){query+=ev.text.text;filter();}}
-            if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:perform(home||(source==6&&(romStage!=1||romSearch))||!customId.empty()||!storePromptId.empty()||searchEdit?4:11);break;case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(home)break;if(searchEdit){if(!searchDraft.empty())searchDraft.pop_back();break;}if(source==6){if(romSearch&&!romSearchDraft.empty())romSearchDraft.pop_back();else if(romStage==3&&!romEditValue.empty())romEditValue.pop_back();break;}if(customEdit){if(!customUrl.empty())customUrl.pop_back();break;}if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&!query.empty()){query.pop_back();filter();}break;default:break;}}
+            if(ev.type==SDL_TEXTINPUT){if(home){}else if(searchEdit){ui_ux::appendSearch(searchDraft,ev.text.text);}else if(source==6){if(romSearch){ui_ux::appendSearch(romSearchDraft,ev.text.text);}else if(romStage==3)for(const char* c=ev.text.text;*c;++c)ui_ux::append(romEditValue,*c);}else if(customEdit){for(const char* c=ev.text.text;*c;++c)ui_ux::append(customUrl,*c);}else if(!browseOptions&&!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&query.size()<64){ui_ux::appendSearch(query,ev.text.text);filter();}}
+            if(ev.type==SDL_KEYDOWN){switch(ev.key.keysym.sym){case SDLK_UP:perform(0);break;case SDLK_DOWN:perform(1);break;case SDLK_PAGEUP:perform(2);break;case SDLK_PAGEDOWN:perform(3);break;case SDLK_TAB:perform(home||(source==6&&(romStage!=1||romSearch))||!customId.empty()||!storePromptId.empty()||searchEdit?4:11);break;case SDLK_RIGHT:perform(4);break;case SDLK_LEFT:perform(9);break;case SDLK_RETURN:perform(5);break;case SDLK_ESCAPE:perform(6);break;case SDLK_F5:perform(7);break;case SDLK_F6:perform(8);break;case SDLK_F7:perform(10);break;case SDLK_BACKSPACE:if(home)break;if(searchEdit){if(!searchDraft.empty())ui_ux::eraseSearch(searchDraft);break;}if(source==6){if(romSearch&&!romSearchDraft.empty())ui_ux::eraseSearch(romSearchDraft);else if(romStage==3&&!romEditValue.empty())romEditValue.pop_back();break;}if(customEdit){if(!customUrl.empty())customUrl.pop_back();break;}if(!confirm&&linkPromptId.empty()&&storePromptId.empty()&&customId.empty()&&!query.empty()){ui_ux::eraseSearch(query);filter();}break;default:break;}}
             if(ev.type==SDL_CONTROLLERBUTTONDOWN){switch(ev.cbutton.button){case SDL_CONTROLLER_BUTTON_DPAD_UP:perform(0);break;case SDL_CONTROLLER_BUTTON_DPAD_DOWN:perform(1);break;case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:perform(2);break;case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:perform(3);break;case SDL_CONTROLLER_BUTTON_X:perform(home||(source==6&&(romStage!=1||romSearch))||!customId.empty()||!storePromptId.empty()||searchEdit?4:11);break;case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:perform(4);break;case SDL_CONTROLLER_BUTTON_DPAD_LEFT:perform(9);break;case SDL_CONTROLLER_BUTTON_A:perform(5);break;case SDL_CONTROLLER_BUTTON_B:perform(6);break;case SDL_CONTROLLER_BUTTON_START:perform(7);break;case SDL_CONTROLLER_BUTTON_Y:perform(8);break;case SDL_CONTROLLER_BUTTON_BACK:perform(10);break;default:break;}}
         }
         if(job>0){int status=0;auto done=waitpid(job,&status,WNOHANG);if(done==job){job=0;bool ok=WIFEXITED(status)&&WEXITSTATUS(status)==0;if(mode==6){
@@ -543,7 +543,7 @@ int main(int argc,char**argv){
                     aero::windowPanel(r,16,y,608,100,true);if(focus)aero::explorerSelection(r,19,y+3,602,94,1.f);
                     label(r,32,y+20,homePage==1?oldTitles[i]:setTitles[i],2,ink);
                     label(r,32,y+54,homePage==1?oldDesc[i]:setDesc[i],1,quiet);
-                    if(focus)rightText(r,608,y+25,"A Select",1,linkBlue,90);
+                    if(focus)rightText(r,608,y+25,"A Open",1,linkBlue,90);
                 }
             }else{
                 aero::windowPanel(r,16,80,608,320);
@@ -594,6 +594,8 @@ int main(int argc,char**argv){
                 }
                 std::string title=sys?sys->name:romSystem;paragraph(r,360,100,188,2,ink,title,2,22);
                 aero::glass(r,564,96,48,48,true);homeIcon(r,564,96,4);
+                if(!sources&&romRow>0&&romRow<=int(files.size())){const auto& f=files[romRow-1];fit(r,360,164,"Selected file",1,linkBlue,252);paragraph(r,360,188,252,1,ink,rom_ui::filename_label(f.name),6,18);label(r,360,310,rom_ui::size_text(f.size),1,quiet);}
+                else{
                 if(romSnapshot&&romSnapshot->folder(romSystem)){
                     const auto* folder=romSnapshot->folder(romSystem);
                     fit(r,360,164,folder->fallback?"FALLBACK FOLDER (app only)":"ROM FOLDER",1,linkBlue,252);paragraph(r,360,188,252,1,quiet,folder->path,4,18);
@@ -601,19 +603,20 @@ int main(int argc,char**argv){
                 label(r,360,267,ui_ux::count(romSnapshot?romSnapshot->files(romSystem).size():0,"file","files"),1,quiet,38);
                 label(r,360,287,ui_ux::count(providers.size(),"source","sources"),1,quiet,38);
                 if(providers.empty())label(r,360,310,"Import your own source JSON.",1,quiet,38);
+                }
                 if(sources)button(r,360,364,252,32,"A",romRow==0?"Import source":"Use source");
                 else if(romRow==0)button(r,360,364,252,32,"A",ui_ux::romAction(!providers.empty()));
-                else button(r,360,364,252,32,"Y","Remove file");
+                else{aero::windowPanel(r,360,364,252,32,true);centerText(r,360,370,252,"Y  Remove file",1,ink);}
             }
             std::string romNotice=romMessage.empty()?(romStage==1&&!romQuery.empty()?"Search: "+romQuery+"  |  "+ui_ux::count(romFiles.size(),"match","matches")+ (romFiles.empty()?" (X to clear)":""):"Only files you own or may download."):romMessage;
             footer(r,romNotice,!romMessage.empty(),{"D-pad  Move","A  Open",romStage==1?"X Search / Y Remove":"Start  Refresh","B  Back"});
             if(romStage==1){ // Start remains accessible and visible even with search & delete controls.
                 aero::windowPanel(r,16,440,608,28,true);
-                const std::array<std::string,6> controls={"D-pad Move","A Open","X Search","Y Remove","Start Refresh","B Back"};
+                const std::array<std::string,6> controls={"D-pad Move",romRow==0?"A Open":"","X Search",romRow>0?"Y Remove":"","Start Refresh","B Back"};
                 for(int i=0;i<6;i++){int x=16+i*101;centerText(r,x+2,446,97,controls[i],1,ink);if(i>0)aero::fill(r,x,447,1,14,{138,180,205,255});}
             }
             if(romSearch){
-                aero::modal(r,38,53,564,382);label(r,58,70,"Search ROM files",3,light);
+                aero::modal(r,38,53,564,382);aero::fill(r,0,436,640,44,{6,18,36,255});label(r,58,70,"Search ROM files",3,light);
                 label(r,58,102,"Filter file names in this system. Empty shows all.",1,muted);
                 aero::windowPanel(r,57,125,526,47,true);fit(r,67,138,romSearchDraft.empty()?"Type a file name...":romSearchDraft,2,ink,506);
                 for(int i=0;i<int(searchKeys.size());++i)keyboardKey(r,58+i%10*53,184+i/10*34,49,30,searchKeys[i],i==romSearchKey);
@@ -621,7 +624,7 @@ int main(int argc,char**argv){
                 label(r,58,399,"USB keyboard also works.",1,muted);
             }
             if(romStage==3){
-                aero::modal(r,38,53,564,382);
+                aero::modal(r,38,53,564,382);aero::fill(r,0,436,640,44,{6,18,36,255});
                 label(r,58,70,romImport?"IMPORT ROM SOURCE JSON":"ENTER GAME PAGE URL",2,light);
                 label(r,58,97,romImport?"local = sources.import.json; or HTTPS JSON file.":"Explicit HTTPS URL for the selected source.",1,muted,80);
                 urlField(r,romEditValue);
@@ -641,7 +644,7 @@ int main(int argc,char**argv){
                 auto lines=wrapPixels(detail,1,524,true);
                 for(size_t i=0;i<lines.size();++i) label(r,58,136+int(i)*16,lines[i],1,accent,600);
                 fit(r,58,322,deleting?"Only the named ROM is removed. Saves are kept.":"Only install files you own or may download.",1,muted,524);
-                if(deleting&&detail!=romDeleteName)fit(r,58,346,"Non-ASCII bytes shown as hexadecimal escapes.",1,muted,524);
+                if(deleting&&detail!=romDeleteName)fit(r,58,346,"Unsupported bytes shown as hexadecimal escapes.",1,muted,524);
                 label(r,58,380,"A Confirm     B Back",2,accent);
             }
             if((job>0&&mode==6)||!romPending.empty()){
@@ -659,7 +662,7 @@ int main(int argc,char**argv){
         if(top!=lastTop||source!=lastSource){motion.reset(rowY,now);lastTop=top;lastSource=source;}else motion.target(rowY,now);
         if(!visible.empty())aero::explorerSelection(r,layout::rowX,motion.pixel(now),layout::rowW,layout::rowH,motion.activity(now));
         for(int i=0;i<layout::rows&&top+i<int(visible.size());i++){
-            int row=top+i;const auto& e=entries[visible[row]];listRow(r,layout::rowY+i*layout::rowH,e.title,e.source+"  /  "+e.status,row==selected);
+            int row=top+i;const auto& e=entries[visible[row]];listRow(r,layout::rowY+i*layout::rowH,e.title,source==5?e.status:e.source+"  /  "+e.status,row==selected);
         }
         if(!visible.empty()){
             const auto&e=entries[visible[selected]];
@@ -682,7 +685,7 @@ int main(int argc,char**argv){
                 else {centerText(r,x+4,137,w-8,"PortMaster",2,quiet);centerText(r,x+4,164,w-8,requested?"Loading artwork / offline":"Cover preview",1,quiet);}
                 paragraph(r,x,220,w,2,ink,e.title,2,21);
                 paragraph(r,x,268,w,1,quiet,e.status+"  /  "+e.kind,2,16);
-                fit(r,x,302,e.compat,1,quiet,w);
+                fit(r,x,306,(e.source=="Deokma"&&e.status!="Playable"?"Test build, only: ":"")+e.compat,1,quiet,w);
             }
             const bool more=canLink(e);
             const int ay=more?layout::actionY:layout::secondY;
@@ -698,24 +701,24 @@ int main(int argc,char**argv){
         std::string currentNotice=notice;
         if(currentNotice.empty()&&showLink&&linkReq&&linkReq->id==entries[visible[selected]].id)
             currentNotice=linkStat?handheld_link::describe(*linkStat):"Link: waiting for PC";
-        footer(r,currentNotice.empty()?(showLink?"Install the port first, then add your game files.":"Find a game. Use X for search and filters."):currentNotice,!currentNotice.empty(),{"D-pad  Move","A  Select","X  Search","B  Home"});
+        footer(r,currentNotice.empty()?(showLink?"Install the port first, then add your game files.":"Find a game. Use X for search and filters."):currentNotice,!currentNotice.empty(),{"D-pad  Move","A  Open","X  Search","B  Home"});
         if(browseOptions){
             aero::modal(r,70,84,500,310);label(r,87,102,"Find a game",3,light);
             const std::string items[]={"Search by name",ready?"Show all games":"Show ready-to-run only","Clear search and filters","Refresh catalogue"};
             for(int i=0;i<4;i++){int y=147+i*48;if(i==optionRow)aero::explorerSelection(r,86,y-4,468,39,1.f);label(r,101,y+2,items[i],2,i==optionRow?ink:light);}
-            label(r,88,355,"A Select     B Back",1,accent);
+            label(r,88,355,"A Open     B Back",1,accent);
         }
         if(searchEdit){
-            aero::modal(r,38,53,564,382);label(r,58,70,"Search games",3,light);
+            aero::modal(r,38,53,564,382);aero::fill(r,0,436,640,44,{6,18,36,255});label(r,58,70,"Search games",3,light);
             label(r,58,102,"Enter a name or part of a title.",1,muted);
             aero::windowPanel(r,57,125,526,47,true);fit(r,67,138,searchDraft.empty()?"Type a name...":searchDraft,2,ink,506);
             for(int i=0;i<int(searchKeys.size());++i){int x=58+i%10*53,y=184+i/10*34;keyboardKey(r,x,y,49,30,searchKeys[i],i==searchKey);}
             label(r,58,375,"A Type   Y Erase   START Search   B Cancel",1,accent);
             label(r,58,399,"USB keyboard also works.",1,muted);
         }
-        if(confirm){aero::modal(r,50,157,540,155);bool external=!visible.empty()&&entries[visible[selected]].source=="OldBits";bool sonic=!visible.empty()&&sonicUpdate(entries[visible[selected]]);label(r,68,176,sonic?"UPDATE SONIC DX TO R12 TEST?":external?"OPEN INSTALLED OLDBITS HUB?":!visible.empty()&&ownDownload(entries[visible[selected]])?"DOWNLOAD DEOKMA PORT ZIP?":"DOWNLOAD AND INSTALL PORT?",2,light);if(!visible.empty())fit(r,68,207,entries[visible[selected]].title,2,accent,496);label(r,68,283,"A Confirm     B Cancel",1,accent);label(r,68,254,sonic?("TARGET: "+sonicDir.filename().string()+"; SAVES UNCHANGED."):external?"EXTERNAL APP; RETURN TO ANBERHUB ON EXIT.":!visible.empty()&&ownDownload(entries[visible[selected]])?"MANUAL INSTALL; GAME DATA NOT INCLUDED.":"OFFICIAL INSTALLER; YOUR GAME FILES MAY BE REQUIRED.",1,muted,85);}
+        if(confirm){aero::modal(r,50,157,540,155);bool external=!visible.empty()&&entries[visible[selected]].source=="OldBits";bool sonic=!visible.empty()&&sonicUpdate(entries[visible[selected]]);label(r,68,176,sonic?"Update Sonic DX to R12 test?":external?"Open installed OldBits Hub?":!visible.empty()&&ownDownload(entries[visible[selected]])?"Download Deokma port ZIP?":"Download and install port?",2,light);if(!visible.empty())fit(r,68,207,entries[visible[selected]].title,2,accent,496);label(r,68,283,"A Confirm     B Cancel",1,accent);label(r,68,254,sonic?("Target: "+sonicDir.filename().string()+"; saves unchanged."):external?"External app; return to AnberHub on exit.":!visible.empty()&&ownDownload(entries[visible[selected]])?"Manual install; game data not included.":"Official installer; your game files may be required.",1,muted,85);}
         if(!storePromptId.empty()){
-            aero::modal(r,50,86,540,310);label(r,68,104,"GET YOUR GAME FILES",2,light);
+            aero::modal(r,50,86,540,310);label(r,68,104,"Get your game files",2,light);
             auto it=std::find_if(entries.begin(),entries.end(),[&](const Entry&e){return e.id==storePromptId;});
             fit(r,68,131,it==entries.end()?storePromptId:it->title,2,accent,504);
             const char* names[]={"Steam - scan QR with your phone","Local game files (GOG / backups)","Transfer from your PC (optional)","My download sources (ZIP / JSON)"};
@@ -723,7 +726,7 @@ int main(int argc,char**argv){
             label(r,68,342,"Step 2: Add original files after installing the port.",1,muted,80);label(r,68,365,"UP/DOWN SELECT   A CONFIRM   B BACK",2,accent);
         }
         if(!customId.empty()){
-            aero::modal(r,38,53,564,382);label(r,58,70,customEdit?(customEditMode==2?"PARSER CONFIG ID":customEditMode==3?"GAME PAGE URL":customEditMode==4?"IMPORT JSON CONFIG":"ENTER YOUR HTTPS SOURCE"):"MY DOWNLOAD SOURCES",2,light);
+            aero::modal(r,38,53,564,382);aero::fill(r,0,436,640,44,{6,18,36,255});label(r,58,70,customEdit?(customEditMode==2?"Parser config ID":customEditMode==3?"Game page URL":customEditMode==4?"Import JSON config":"Enter your HTTPS source"):"My download sources",2,light);
             if(customEdit){
                 label(r,58,97,customEditMode==2?"Enter ID from sources.json. START continues.":customEditMode==3?"HTTPS game page or auto (URL template).":customEditMode==4?"local = sources.import.json; or HTTPS JSON file.":"Direct ZIP containing your own original game files",1,muted,80);
                 urlField(r,customUrl);

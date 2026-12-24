@@ -18,6 +18,10 @@ driver=r'''
 extern "C" int anberhub_fixture_entry(int,char**);
 int main(int argc,char** argv){
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return 9;
+    if(std::getenv("ROM_SCREENSHOT_SELECT")){
+        for(int i=0;i<3;i++){SDL_Event ev{};ev.type=SDL_CONTROLLERBUTTONDOWN;ev.cbutton.button=SDL_CONTROLLER_BUTTON_DPAD_DOWN;SDL_PushEvent(&ev);}
+        return anberhub_fixture_entry(argc,argv);
+    }
     bool ok=true;
     std::thread worker([&]{
         auto pause=[](int ms){std::this_thread::sleep_for(std::chrono::milliseconds(ms));};
@@ -91,9 +95,12 @@ with tempfile.TemporaryDirectory(prefix='anberhub-rom-ui-') as tmp:
     assert (app/'deleted.fixture').exists() and (app/'installed.fixture').exists() and (app/'imported.fixture').exists() and (app/'imported-gba.fixture').exists()
     print((app/'operations.log').read_text())
     # Screenshot real UI, static synthetic snapshot. Screenshot flag suppresses network.
-    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tsnes\tSuper Nintendo\tSnes9x','system\tgba\tGame Boy Advance\tmGBA','system\tpsx\tPlayStation\tPCSX ReARMed','system\tdreamcast\tDreamcast\tFlycast','source\tdemo\tSynthetic authorized files\tnes','path\tnes\t/fixture/anberhub/roms/nes\t1','rom\tnes\tDemo.nes\t123','rom\tnes\tFinal Fantasy VII (USA) (Disc 1).nes\t524288']
+    rows=['ANBERHUB-ROMS\t1','system\tnes\tNES\tNestopia / FCEUmm','system\tsnes\tSuper Nintendo\tSnes9x','system\tgba\tGame Boy Advance\tmGBA','system\tpsx\tPlayStation\tPCSX ReARMed','system\tdreamcast\tDreamcast\tFlycast','source\tdemo\tSynthetic authorized files\tnes','path\tnes\t/fixture/anberhub/roms/nes\t1','rom\tnes\tDemo.nes\t123','rom\tnes\tFinal Fantasy VII (USA) (Disc 1).nes\t524288','rom\tnes\t\u0421\u043e\u043d\u0438\u043a - \u0442\u0435\u0441\u0442.nes\t456']
     (app/'.rom-list.tsv').write_text('\n'.join(rows)+'\n')
     for args,dest in [([],out/'rom-platforms.bmp'),(['--selected-id','nes'],out/'rom-files.bmp')]:
         subprocess.run([root/'build/host/anberhub','--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',dest,*args],check=True,timeout=10,env=env)
         assert dest.read_bytes()[:2]==b'BM' and dest.stat().st_size>500_000
+    selected=out/'rom-selected-cyrillic.bmp'
+    subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',selected,'--selected-id','nes'],check=True,timeout=10,env={**env,'ROM_SCREENSHOT_SELECT':'1'})
+    assert selected.read_bytes()[:2]==b'BM' and selected.stat().st_size>500_000
 print('SDL ROMs local stub: selected list, delete cancel/confirm, install cancel/confirm, source import, automatic re-list: PASS')

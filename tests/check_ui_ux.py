@@ -7,11 +7,20 @@ source=r"""
 #include "ui_ux.hpp"
 #include <vector>
 #include "custom_sources.hpp"
+#include "rom_ui.hpp"
 #include <cassert>
 #include <set>
 int main(){
  using namespace ui_ux;
  assert(count(0,"file","files")=="0 files");
+ const std::string low=u8"\u0441\u043e\u043d\u0438\u043a", upper=u8"\u0421\u041e\u041d\u0418\u041a";
+ assert(searchFold(low)==upper);
+ assert(searchFold(u8"\u0451\u0436")==u8"\u0401\u0416");
+ std::string entered;appendSearch(entered,low);assert(entered==low);eraseSearch(entered);assert(entered==low.substr(0,low.size()-2));
+ entered.assign(63,'x');appendSearch(entered,low);assert(entered.size()==63);
+ assert(rom_ui::filename_label(low+".nes")==low+".nes");
+ assert(rom_ui::filename_label("\x01") == "\\x01");
+
  assert(count(1,"file","files")=="1 file");
  assert(count(2,"source","sources")=="2 sources");
  assert(romAction(false)=="Import source JSON"&&romAction(true)=="Get a ROM");
