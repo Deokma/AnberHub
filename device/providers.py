@@ -1,7 +1,7 @@
 """Declarative HTTP sources; no site-specific implementation, no JS evaluation.
 Only explicit allowed HTTPS origins; parser config is local and never executed.
 """
-import contextlib, hashlib, html, http.client, ipaddress, itertools, json, logging, os, re, signal, socket, ssl, stat, time, uuid
+import contextlib, hashlib, html, http.client, ipaddress, itertools, json, logging, os, re, shutil, signal, socket, ssl, stat, subprocess, tempfile, time, uuid
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit, quote
@@ -21,8 +21,6 @@ class ProviderError(ValueError):pass
 
 
 def catalog_error_reason(exc):
-    # Expose only fixed messages and HTTP status codes, never URLs, headers,
-    # credentials, or raw exception messages from an external service.
     if isinstance(exc, socket.gaierror):return 'Source DNS resolution failed'
     if isinstance(exc, ssl.SSLCertVerificationError):return 'Source TLS certificate verification failed'
     if isinstance(exc, ssl.SSLError):return 'Source TLS connection failed'
@@ -37,7 +35,10 @@ def catalog_error_reason(exc):
             'Redirect disabled or missing location','URL host not allowlisted',
             'Source hop limit exceeded','Source link loop','Unsupported HTTP encoding',
             'Required license marker not found','Regex time limit exceeded',
-            'Multiple matching links; refine source selector'
+            'Multiple matching links; refine source selector',
+            'Invalid transport',
+            'curl not available on this firmware',
+            'curl request failed',
         }:return detail
     if isinstance(exc,http.client.HTTPException):return 'Invalid HTTP response from source'
     return 'Catalog request or cache operation failed'
@@ -64,13 +65,11 @@ def exact_url(url,config):
     p=parts(url);require(p.hostname in config['allowed_hosts'],'URL host not allowlisted');return url
 
 def bounded_regex(pattern,value,limit=65):
-    # All resolution runs in the main thread; a local configuration cannot hang on regex.
     old=signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(ProviderError('Regex time limit exceeded')))
     signal.setitimer(signal.ITIMER_REAL,.3)
     try:return list(itertools.islice(re.finditer(pattern,value),limit))
     finally:signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,old)
 
-# Deliberate CSS subset: one simple tag/class/id/attribute selector. No scripts or XPath.
 CSS=re.compile(r'^([A-Za-z][A-Za-z0-9_-]*|\*)?((?:[.#][A-Za-z0-9_-]+)*)(?:\[([A-Za-z0-9_:-]+)(?:(\^=|\$=|\*=|=)[\"\']([^\"\']*)[\"\'])?\])?$')
 
 def selector(spec):
@@ -106,8 +105,6 @@ class Page(HTMLParser):
             vals=[v for v in vals if v]
             if vals:yield vals
 
-# POST is an opt-in facility for documented, authorized source APIs. No script
-# execution, challenge solving, cookies jar or automatically discovered endpoints.
 _AJAX_NAME=re.compile(r'[A-Za-z][A-Za-z0-9_]{0,39}\Z')
 _AJAX_VAR=re.compile(r'\{([A-Za-z][A-Za-z0-9_]{0,39})\}')
 _AJAX_FIELDS={'url','method','form','headers','response_json','capture_regex','capture_name',
@@ -122,7 +119,6 @@ def _ajax_pattern(pattern):
     return pattern
 
 def _ajax_template(template,variables,mode):
-    # Captures never become raw URL/form syntax or header fields.
     require(isinstance(template,str) and len(template)<=(MAX_FORM if mode=='form' else MAX_URL)
             and all(32<=ord(ch)<127 for ch in template),'Invalid ajax step')
     matches=list(_AJAX_VAR.finditer(template))
@@ -134,14 +130,10 @@ def _ajax_template(template,variables,mode):
         require(name in variables,'AJAX step failed')
         value=variables[name]
         if mode!='form' and m.start()==0 and name in ('base_url','current_url'):
-            # Prevent a substitution such as {base_url}.evil.invalid from
-            # mutating the authority rather than appending a path or query.
             require(m.end()==len(template) or template[m.end()] in '/?','Invalid ajax step')
             out.append(template[end:m.start()]);out.append(value)
         else:
             if mode!='form':
-                # The authority must be literal unless it is the entire URL
-                # supplied by base_url or current_url at position zero.
                 prefix=template[:m.start()]
                 if prefix.startswith('https://'):
                     require(any(ch in prefix[8:] for ch in '/?'),'Invalid ajax step')
@@ -182,7 +174,6 @@ def _validate_ajax(c):
         step.setdefault('response_json',False);step.setdefault('extract_unescape',False)
         require(type(step['response_json']) is bool and type(step['extract_unescape']) is bool,'Invalid ajax step')
         require(all(name in step for name in ('capture_regex','capture_name')) or not any(name in step for name in ('capture_regex','capture_name')),'Invalid ajax step')
-        # At least one observable result per step. No unrelated fire-and-forget POST.
         require(any(name in step for name in ('capture_regex','delay_from_regex','delay_default','extract_regex')),'Invalid ajax step')
         for name in ('capture_regex','delay_from_regex','extract_regex'):
             if name in step:_ajax_pattern(step[name])
@@ -196,17 +187,15 @@ def _validate_ajax(c):
             require(isinstance(name,str) and _AJAX_NAME.fullmatch(name) is not None and name not in variables,'Invalid ajax step')
             variables[name]='preview'
         steps.append(step)
-    # A finite chain must declare a final archive extraction.
     require(not steps or 'extract_regex' in steps[-1],'Invalid ajax step')
     require(not any('extract_regex' in step for step in steps[:-1]),'Invalid ajax step')
     if 'ajax_steps' in c:c['ajax_steps']=steps
 
 def validate(cfg):
     require(isinstance(cfg,dict),'Source configuration must be an object')
-    allowed={'id','name','base_url','license_note','platform_map','game_url_template','selectors','archive_patterns','inline_patterns','headers','max_hops','follow_redirects','timeout','allowed_hosts','required_license','archive_selectors','ajax_steps','system','catalog'}
+    allowed={'id','name','base_url','license_note','platform_map','game_url_template','selectors','archive_patterns','inline_patterns','headers','max_hops','follow_redirects','timeout','transport','allowed_hosts','required_license','archive_selectors','ajax_steps','system','catalog'}
     require(set(cfg)<=allowed,'Unknown source configuration field')
     c=dict(cfg);require(isinstance(c.get('id'),str) and ID.fullmatch(c['id']),'Invalid source ID')
-    # Optional ROM scope is metadata; existing unscoped port configs stay unchanged.
     if 'system' in c and not ('catalog' in c and c.get('platform_map')):
         from systems import SYSTEMS
         require(isinstance(c['system'],str) and c['system'] in SYSTEMS,'Invalid system')
@@ -236,9 +225,12 @@ def validate(cfg):
     c['platform_map']=pm;tpl=c.get('game_url_template','');require(isinstance(tpl,str) and len(tpl)<512,'Invalid URL template')
     if tpl:require(all(x in ('{base_url}','{platform}','{game}','{repo}') for x in re.findall(r'\{[^}]*\}',tpl)),'Unknown template field')
     c['game_url_template']=tpl
-    req=c.get('required_license');
+    req=c.get('required_license')
     if req is not None:
         require(isinstance(req,dict) and set(req)=={'css','attr','values'} and text(req['css'],150) and req['attr'] in ('href','content') and isinstance(req['values'],list) and 1<=len(req['values'])<=12 and all(text(v,512) for v in req['values']),'Invalid license rule');selector(req['css'])
+    transport=c.get('transport','python')
+    require(transport in ('python','curl'),'Invalid transport')
+    c['transport']=transport
     _validate_ajax(c)
     if "catalog" in c:_validate_catalog(c)
     return c
@@ -268,29 +260,122 @@ def game_url(c,explicit,platform='PC',game='',repo=''):
     except (KeyError,ValueError):raise ProviderError('Invalid game URL template')
     return exact_url(url,c)
 
+class _CurlResponse:
+    """Ответ системного curl в форме, совместимой с http.client.HTTPResponse."""
+    def __init__(self,status,headers,body):
+        self.status=status
+        self._headers={k.lower():v for k,v in headers.items()}
+        self._body=body
+        self._pos=0
+    def getheader(self,name,default=None):
+        return self._headers.get(name.lower(),default)
+    def read(self,n=None):
+        if n is None:
+            r=self._body[self._pos:];self._pos=len(self._body);return r
+        r=self._body[self._pos:self._pos+n];self._pos+=len(r);return r
+
 class Client:
-    def __init__(self,c):self.c=c;self.remaining=c['max_hops'];self.post_remaining=MAX_POSTS;self.previous=None;self.context=ssl.create_default_context()
+    def __init__(self,c):
+        self.c=c;self.remaining=c['max_hops'];self.post_remaining=MAX_POSTS
+        self.previous=None;self.context=ssl.create_default_context()
+        self.transport=c.get('transport','python')
     def get(self,url):return self._request(url,'GET')
     def post(self,url,form,extra_headers):
         require(isinstance(form,str) and len(form)<=MAX_FORM and all(32<=ord(ch)<127 for ch in form),'Invalid ajax step')
-        # Revalidate even direct calls; do not allow arbitrary user headers.
         extra_headers=_ajax_headers(extra_headers,{},self.c)
         return self._request(url,'POST',form.encode('utf-8'),extra_headers)
-    @contextlib.contextmanager
-    def _request(self,url,method,body=None,extra_headers=None):
+    def _curl_fetch(self,url,method,body,extra_headers):
+        curl=shutil.which('curl')
+        require(curl is not None,'curl not available on this firmware')
+        p=parts(url)
+        addrs=socket.getaddrinfo(p.hostname,443,type=socket.SOCK_STREAM)
+        require(addrs and all(ipaddress.ip_address(a[4][0]).is_global for a in addrs),
+                'Private or local source address refused')
+        ips=list(dict.fromkeys(a[4][0] for a in addrs if ipaddress.ip_address(a[4][0]).is_global))
+        require(bool(ips),'Private or local source address refused')
+        ip=ips[0]
+        resolve=f'{p.hostname}:443:[{ip}]' if ':' in ip else f'{p.hostname}:443:{ip}'
+        hfd,hpath=tempfile.mkstemp(prefix='.curlh-');os.close(hfd)
+        bfd,bpath=tempfile.mkstemp(prefix='.curlb-');os.close(bfd)
+        try:
+            cmd=[curl,'-sS','--proto','=https','--tlsv1.2',
+                 '-A',self.c['headers'].get('User-Agent','AnberHub/0.3'),
+                 '--max-filesize',str(MAX_PAGE),
+                 '--resolve',resolve,
+                 '-D',hpath,'-o',bpath,'-w','%{http_code}',
+                 url]
+            if method=='POST':
+                require(isinstance(body,bytes) and len(body)<=MAX_FORM,'Invalid ajax step')
+                cmd[1:1]=['-X','POST','--data-binary',body.decode('utf-8'),
+                          '-H','Content-Type: application/x-www-form-urlencoded']
+            for k,v in (extra_headers or {}).items():
+                cmd[1:1]=['-H',f'{k}: {v}']
+            try:
+                r=subprocess.run(cmd,capture_output=True,timeout=self.c['timeout']+5)
+            except subprocess.TimeoutExpired:
+                raise ProviderError('curl request failed')
+            if r.returncode!=0:
+                raise ProviderError('curl request failed')
+            code=r.stdout.decode('utf-8','replace').strip()
+            try:status=int(code)
+            except ValueError:raise ProviderError('curl request failed')
+            headers={}
+            try:
+                with open(hpath,'r',encoding='utf-8',errors='replace') as f:
+                    for line in f:
+                        line=line.rstrip('\r\n')
+                        if ':' in line:
+                            k,v=line.split(':',1)
+                            headers[k.strip().lower()]=v.strip()
+            except OSError:
+                pass
+            try:
+                with open(bpath,'rb') as f:
+                    data=f.read(MAX_PAGE+1)
+            except OSError:
+                data=b''
+            require(len(data)<=MAX_PAGE,'Source page too large')
+            return _CurlResponse(status,headers,data)
+        finally:
+            for path in (hpath,bpath):
+                try:os.unlink(path)
+                except OSError:pass
+    def _curl_request_chain(self,url,method,body,extra_headers):
         while True:
             exact_url(url,self.c);p=parts(url)
             if method=='GET':
                 require(self.remaining>0,'Source hop limit exceeded');self.remaining-=1
             else:
                 require(self.post_remaining>0,'AJAX step failed');self.post_remaining-=1
-            # Pin the TCP address after validating all DNS answers; certificate still verifies original hostname.
+            response=self._curl_fetch(url,method,body,extra_headers)
+            if response.status in (301,302,303,307,308):
+                location=response.getheader('Location')
+                require(self.c['follow_redirects'] and location,'Redirect disabled or missing location')
+                target=urljoin(url,location);exact_url(target,self.c)
+                if method=='POST':
+                    require(response.status in (307,308) and parts(target).hostname==p.hostname,
+                            'AJAX step failed')
+                self.previous=url;url=target;continue
+            require(response.status==200,f'HTTP {response.status} from source')
+            require(response.getheader('Content-Encoding','identity')=='identity',
+                    'Unsupported HTTP encoding')
+            self.previous=url
+            return url,response
+    @contextlib.contextmanager
+    def _request(self,url,method,body=None,extra_headers=None):
+        if self.transport=='curl':
+            yield self._curl_request_chain(url,method,body,extra_headers)
+            return
+        while True:
+            exact_url(url,self.c);p=parts(url)
+            if method=='GET':
+                require(self.remaining>0,'Source hop limit exceeded');self.remaining-=1
+            else:
+                require(self.post_remaining>0,'AJAX step failed');self.post_remaining-=1
             addrs=socket.getaddrinfo(p.hostname,443,type=socket.SOCK_STREAM)
             require(addrs and all(ipaddress.ip_address(a[4][0]).is_global for a in addrs),'Private or local source address refused')
             c=http.client.HTTPSConnection(p.hostname,443,timeout=self.c['timeout'],context=self.context)
             try:
-                # Divide one TCP timeout budget across the validated numeric addresses.
-                # A nonresponsive first IPv6 address must not consume the IPv4 fallback budget.
                 ips=list(dict.fromkeys(addr[4][0] for addr in addrs))
                 deadline=time.monotonic()+self.c['timeout'];sock=None
                 for i,ip in enumerate(ips):
@@ -318,8 +403,6 @@ class Client:
                     require(self.c['follow_redirects'] and r.getheader('Location'),'Redirect disabled or missing location')
                     target=urljoin(url,r.getheader('Location'));exact_url(target,self.c)
                     if method=='POST':
-                        # A stateful form is not forwarded to a different
-                        # host. Only unambiguous method-preserving redirects.
                         require(r.status in (307,308) and parts(target).hostname==p.hostname,'AJAX step failed')
                     self.previous=url;url=target;continue
                 require(r.status==200, f'HTTP {r.status} from source');require(r.getheader('Content-Encoding','identity')=='identity','Unsupported HTTP encoding');self.previous=url
@@ -367,8 +450,6 @@ def _resolve_ajax(c,current,client,progress,accept_url=archive_url):
         try:body=raw.decode('utf-8')
         except UnicodeError:raise ProviderError('AJAX JSON parse failed' if step.get('response_json') else 'AJAX step failed')
         if step.get('response_json'):
-            # Validate JSON, then match the original serialized text. This
-            # preserves the declared regex grammar and optional slash escaping.
             try:decoded=json.loads(body,parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
             except (ValueError,RecursionError):raise ProviderError('AJAX JSON parse failed')
             if isinstance(decoded,dict) and decoded.get('success') is False:raise ProviderError('AJAX step failed')
@@ -385,7 +466,7 @@ def _resolve_ajax(c,current,client,progress,accept_url=archive_url):
         require(0<=delay<=MAX_DELAY,'AJAX delay exceeds limit')
         if delay:
             progress('Waiting for source response')
-            time.sleep(delay)  # InterruptedError/SIGTERM intentionally propagates.
+            time.sleep(delay)
         if 'extract_regex' in step:
             result=_ajax_match(step['extract_regex'],body)
             require(result is not None,'AJAX step failed')
@@ -411,7 +492,6 @@ def resolve(c,url,client,progress=lambda _:None,*,accept_url=archive_url):
         if rule and not license_ok:
             got=[v for group in page.values([{'css':rule['css'],'attr':rule['attr']}]) for v in group];license_ok=any(v in rule['values'] for v in got)
             require(license_ok,'Required license marker not found')
-        # Prefer specific direct archive selectors and regex, then approved navigation links, then literal script fallback.
         found=None
         for group in page.values(c['archive_selectors']):
             found=choose(group,final,c,True,accept_url)
@@ -434,8 +514,6 @@ def resolve(c,url,client,progress=lambda _:None,*,accept_url=archive_url):
         require(found,'No matching archive or download page');url=found
 
 
-# Optional metadata-only catalogs for authorized sources. No archive fetch,
-# POST resolution or game installation is performed by catalog browsing.
 CATALOG_TTL=24*60*60
 CATALOG_MAX_BYTES=1024*1024
 CATALOG_MAX_SECONDS=90
@@ -515,15 +593,12 @@ def catalog(c,system,client=None,progress=lambda _:None):
     require('catalog' in c,'Invalid catalog')
     url=_catalog_url(c,system)
     rule=c['catalog'];result=[];seen=set();visited=set()
-    # Dedicated bounded GET budget. Existing game resolver hop budget is unchanged.
     client=client if client is not None else Client({**c,'timeout':rule['timeout'],'max_hops':min(40,rule['max_pages']*2)})
     last=url;deadline=time.monotonic()+CATALOG_MAX_SECONDS
     for page in range(rule['max_pages']):
         require(time.monotonic()<deadline,'Catalog request time limit exceeded')
         require(url not in visited,'Source link loop');visited.add(url)
         progress(f'Reading source catalog page {page+1}')
-        # A slow streaming page or DNS resolution cannot indefinitely block
-        # the worker. SIGTERM remains independent and aborts without a cache write.
         remaining=deadline-time.monotonic()
         require(remaining>0,'Catalog request time limit exceeded')
         alarm=signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(ProviderError('Catalog request time limit exceeded')))
@@ -562,7 +637,6 @@ def _catalog_cache_dir(app,create=False):
     from systems import open_directory
     path=Path(app)/'catalog-cache'
     if create:
-        # Validate all ancestors before creating or reopening the cache.
         with open_directory(Path(app)) as fd:
             try:os.mkdir('catalog-cache',mode=0o700,dir_fd=fd)
             except FileExistsError:pass
@@ -603,8 +677,6 @@ def catalog_cached(app,c,system,*,refresh=False,client=None,progress=lambda _:No
     old=read_catalog_cache(app,c,system,now)
     clock=time.time() if now is None else now
     if not refresh and old is not None and clock-old['fetched_at']<CATALOG_TTL:return old
-    # A failed refresh never deletes a previously valid cache. Caller decides
-    # whether to show stale metadata rather than claim success.
     data=catalog(c,system,client,progress)
     data['config_sha256']=_catalog_fingerprint(c)
     data['fetched_at']=int(clock)
@@ -615,7 +687,6 @@ def catalog_cached(app,c,system,*,refresh=False,client=None,progress=lambda _:No
         fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=directory)
         try:
             with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
-            # Replacing a symlink is safe but do not modify an unexpected path.
             try:require(stat.S_ISREG(os.stat(name,dir_fd=directory,follow_symlinks=False).st_mode),'Invalid catalog cache')
             except FileNotFoundError:pass
             os.replace(tmp,name,src_dir_fd=directory,dst_dir_fd=directory)
