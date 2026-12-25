@@ -239,7 +239,10 @@ class SourceCatalogTests(unittest.TestCase):
             with patch.object(rom_sources,'download',side_effect=AssertionError('unexpected download')):
                 self.assertEqual(store_install.main(['catalog-get',str(app),'gb','fixture-library|'+'0'*64]),1)
                 self.assertFalse(rom_sources.catalog_downloadable({**c,'required_license':None},rom_sources.selected_system(app,'gb'),data['items'][0]))
+                # ajax_steps should prevent catalog download (requires license check)
                 self.assertFalse(rom_sources.catalog_downloadable({**c,'ajax_steps':[{}]},rom_sources.selected_system(app,'gb'),data['items'][0]))
+                # archive_patterns should allow catalog download (has resolve chain)
+                self.assertTrue(rom_sources.catalog_downloadable({**c,'archive_patterns':['*.zip']},rom_sources.selected_system(app,'gb'),data['items'][0]))
     def test_pagination_urls_and_limits(self):
         c=p.validate(self.config())
         url,_=self.entries('gb');nexturl=url+'?page=2'

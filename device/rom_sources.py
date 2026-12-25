@@ -70,9 +70,9 @@ def catalog_item_token(config,system,item):
 
 
 def catalog_downloadable(config,system,item):
-    # Allow catalog shortcut for sources that declare a resolve chain
-    # (ajax_steps or archive_patterns) and don't rely on inline script extraction.
-    if config.get('ajax_steps') or config.get('archive_patterns'):
+    # Allow catalog shortcut for sources that declare a resolve chain via archive_patterns
+    # but don't rely on inline script extraction.
+    if config.get('archive_patterns'):
         return bool(not config.get('inline_patterns') and not accepts_url(item['url'],system))
     return bool(config.get('required_license') and not config.get('ajax_steps')
                 and not config.get('inline_patterns') and not accepts_url(item['url'],system))
