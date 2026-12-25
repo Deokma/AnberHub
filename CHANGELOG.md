@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased - ROM library interface
+## Unreleased — ROM library interface and incremental catalog metadata
 
 - Separate installed games, browsing and source management. Add cover galleries, search, list/grid views and platform photographs with attribution.
 - Load cover artwork asynchronously with a bounded cache and no game-file requests.
+
+- Fetch up to three pages at a time; Load more appends a deduplicated batch. Refresh starts from page one and preserves the previous cache on errors.
+- Per-source/platform cache records continuation, exhaustion and page count. A 30-second batch and 600-second session budget apply; full CLI catalog remains compatible.
+- Metadata only; download authorization, HTTPS, existing transport, extraction and source configuration remain unchanged. No opaque query tokens are persisted.
 
 ## 0.2.13 — catalog diagnostics
 

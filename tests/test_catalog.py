@@ -276,6 +276,117 @@ class SourceCatalogTests(unittest.TestCase):
                 self.assertNotIn('https://',raw)
                 rom_sources.write_list(app,'gba',Status())
                 self.assertNotIn('source\tfixture-library\t',(app/'.rom-list.tsv').read_text())
+    def batch_fixture(self,count=7):
+        c=p.validate(self.config())
+        url,_=self.entries('gb')
+        pages={}
+        for i in range(1,count+1):
+            link=f'<link rel="next" href="?page={i+1}">' if i<count else ''
+            page=url if i==1 else url+f'?page={i}'
+            pages[page]=f'<a class="item" href="/title/{i}">Title {i}</a>'+link
+        return c,url,pages
+
+    def test_batch_resume_and_total_limit(self):
+        c,url,pages=self.batch_fixture()
+        client=FixtureClient(pages)
+        first=p.catalog_batch(c,'gb',batch_pages=3,client=client)
+        self.assertEqual(len(client.calls),3)
+        self.assertEqual(first['next_url'],url+'?page=4')
+        self.assertFalse(first['exhausted'])
+        second=p.catalog_batch(c,'gb',batch_pages=3,max_pages_total=4,pages_loaded=3,
+                               resume_from_url=first['next_url'],client=client)
+        self.assertEqual(second['loaded_pages'],1)
+        self.assertTrue(second['exhausted'])
+        self.assertEqual(second['items'][0]['title'],'Title 4')
+
+    def test_load_more_cache_append_and_refresh(self):
+        c,url,pages=self.batch_fixture()
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);client=FixtureClient(pages)
+            first=p.catalog_cached(app,c,'gb',client=client,now=1000)
+            self.assertEqual(len(first['items']),3)
+            self.assertEqual(p.catalog_cached(app,c,'gb',client=FixtureClient({}),now=1001),first)
+            second=p.catalog_cached(app,c,'gb',load_more=True,client=client,now=1002)
+            self.assertEqual(len(second['items']),6)
+            self.assertEqual(second['pages_loaded'],6)
+            third=p.catalog_cached(app,c,'gb',load_more=True,client=client,now=1003)
+            self.assertEqual(len(third['items']),7)
+            self.assertTrue(third['exhausted'])
+            fresh=p.catalog_cached(app,c,'gb',refresh=True,client=client,now=1004)
+            self.assertEqual(len(fresh['items']),3)
+            self.assertEqual(fresh['pages_loaded'],3)
+
+    def test_load_more_cli_snapshot_has_no_urls(self):
+        import store_install
+        c,url,pages=self.batch_fixture()
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);(app/'sources.json').write_text(json.dumps({'sources':[c]}))
+            with patch.object(p,'Client',return_value=FixtureClient(pages)):
+                self.assertEqual(store_install.main(['catalog',str(app),'gb','fixture-library']),0)
+                self.assertIn('catalog-state\tfixture-library\t3\t1',(app/'.rom-list.tsv').read_text())
+                self.assertEqual(store_install.main(['catalog-load-more',str(app),'gb','fixture-library']),0)
+            raw=(app/'.rom-list.tsv').read_text()
+            self.assertIn('catalog-state\tfixture-library\t6\t1',raw)
+            self.assertIn('Title 6',raw)
+            self.assertNotIn('https://',raw)
+
+    def test_batch_failure_keeps_continuation_and_items(self):
+        c,url,pages=self.batch_fixture()
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d)
+            p.catalog_cached(app,c,'gb',client=FixtureClient(pages),now=1000)
+            path=app/'catalog-cache/fixture-library-gb.json';before=path.read_bytes()
+            with patch.object(p,'catalog_batch',side_effect=p.ProviderError('Catalog request time limit exceeded')):
+                with self.assertRaisesRegex(p.ProviderError,'Catalog request time limit exceeded'):
+                    p.catalog_cached(app,c,'gb',load_more=True,client=FixtureClient({}),now=1001)
+            self.assertEqual(path.read_bytes(),before)
+
+    def test_batch_deadline_interrupts_slow_client(self):
+        import time
+        c,url,pages=self.batch_fixture()
+        class Slow(FixtureClient):
+            @contextlib.contextmanager
+            def get(self,url):
+                time.sleep(0.25)
+                with super().get(url) as result:yield result
+        with patch.object(p,'CATALOG_BATCH_SECONDS',0.03):
+            with self.assertRaisesRegex(p.ProviderError,'Catalog request time limit exceeded'):
+                p.catalog_batch(c,'gb',client=Slow(pages))
+
+    def test_bounded_cache_retains_next_url(self):
+        c,url,pages=self.batch_fixture()
+        for key in pages:
+            pages[key]=pages[key].replace('Title ','X'*180+' ')
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d)
+            with patch.object(p,'CATALOG_MAX_BYTES',700):
+                data=p.catalog_cached(app,c,'gb',client=FixtureClient(pages),now=1000)
+                cache=app/'catalog-cache/fixture-library-gb.json'
+                self.assertLessEqual(cache.stat().st_size,700)
+                self.assertEqual(data['next_url'],url+'?page=4')
+                self.assertLess(len(data['items']),3)
+                self.assertEqual(p.read_catalog_cache(app,c,'gb',now=1001),data)
+
+    def test_platform_open_is_cache_only(self):
+        c,url,pages=self.batch_fixture()
+        with tempfile.TemporaryDirectory() as d:
+            app=Path(d);(app/'sources.json').write_text(json.dumps({'sources':[c]}))
+            class Status:
+                def write(self,*_):pass
+            with patch.object(p,'Client',side_effect=AssertionError('unexpected network')):
+                rom_sources.write_list(app,'gb',Status())
+            self.assertIn('scope\tfixture-library\tgb\t1',(app/'.rom-list.tsv').read_text())
+            self.assertFalse((app/'catalog-cache').exists())
+
+    def test_empty_page_stops_and_resume_query_no_secret(self):
+        c,url,pages=self.batch_fixture()
+        empty=p.catalog_batch(c,'gb',client=FixtureClient({url:'<link rel="next" href="?page=2">'}))
+        self.assertTrue(empty['exhausted'])
+        self.assertEqual(empty['items'],[])
+        body='<a class="item" href="/title/1">One</a><link rel="next" href="?token=private">'
+        data=p.catalog_batch(c,'gb',batch_pages=1,client=FixtureClient({url:body}))
+        self.assertIsNone(data['next_url'])
+
     def test_cache_refuses_symlink(self):
         c=p.validate(self.config())
         with tempfile.TemporaryDirectory() as d:

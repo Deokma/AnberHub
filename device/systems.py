@@ -16,12 +16,12 @@ MAX_REGISTRY_BYTES = 64 * 1024
 MAX_SCAN_ENTRIES = 16384
 MAX_ROM_ARCHIVE = 8 * 1024**3
 ROOT_CANDIDATES = (
-    "~/roms", "~/ROMS", "/roms", "/mnt/mmc/roms", "/mnt/mmc/ROMS",
-    "/mnt/sdcard/roms", "/mnt/sdcard/ROMS", "/userdata/roms",
+    "/mnt/mmc/ROMS", "/mnt/mmc/roms", "/mnt/sdcard/ROMS",
+    "/mnt/sdcard/roms", "/roms", "~/roms", "~/ROMS", "/userdata/roms",
 )
 _FIELDS = {"id", "name", "folder_candidates", "extensions",
-           "archive_extensions", "emulator_hint", "max_size_mb", "aliases"}
-_REQUIRED = _FIELDS - {"max_size_mb", "aliases"}
+           "archive_extensions", "emulator_hint", "max_size_mb", "aliases", "launch"}
+_REQUIRED = _FIELDS - {"max_size_mb", "aliases", "launch"}
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 _EXT = re.compile(r"\.[a-z0-9]{1,12}(?:\.[a-z0-9]{1,12})?\Z")
 _FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}\Z")
@@ -91,6 +91,13 @@ def _validate(row, base=None):
     _require(type(maximum) is int and 1 <= maximum <= MAX_ROM_ARCHIVE // 1024**2)
     if base is not None:
         _require(maximum <= base.get("max_size_mb", MAX_ROM_ARCHIVE // 1024**2))
+    # Validate launch configuration if present
+    launch = row.get("launch")
+    if launch is not None:
+        _require(isinstance(launch, dict), "Invalid launch configuration")
+        _require("emulator" in launch and isinstance(launch["emulator"], str) and _label(launch["emulator"], 120), "Invalid emulator in launch configuration")
+        if launch.get("core"):
+            _require(isinstance(launch["core"], str) and _label(launch["core"], 120), "Invalid core in launch configuration")
     return copy.deepcopy(row)
 
 

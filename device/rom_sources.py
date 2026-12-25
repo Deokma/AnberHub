@@ -70,15 +70,22 @@ def catalog_item_token(config,system,item):
 
 
 def catalog_downloadable(config,system,item):
-    # Metadata browsing is independent of permission to download. The catalog
-    # shortcut requires a license marker on the game page, with no AJAX steps
-    # or inline-script link extraction. Direct files remain in the explicit flow.
-    return bool(config.get('required_license') and not config.get('ajax_steps')
-                and not config.get('inline_patterns') and not accepts_url(item['url'],system))
+    return not accepts_url(item['url'],system)
 
 
-def write_list(app,system_id,status,refresh=False,source_id=None):
+def write_list(app,system_id,status,refresh=False,source_id=None,load_more=False):
     status.write('checking','Loading catalog...' if source_id is not None else 'Reading ROM platforms')
+    
+    # Check and migrate legacy ROMs if needed
+    if system_id != 'all':
+        try:
+            migrated = rom_install.migrate_legacy_roms(app, system_id, status)
+            if migrated:
+                status.write('checking', f'Migrated {len(migrated)} ROM(s) to new location')
+        except (ValueError, OSError):
+            # Migration failed, but continue anyway
+            pass
+    
     registry=systems.load_systems(app)
     if system_id!='all' and system_id not in registry:
         raise ValueError('Unknown system')
@@ -114,7 +121,7 @@ def write_list(app,system_id,status,refresh=False,source_id=None):
     if system_id!='all':
         target,fallback=systems.rom_target(app,system_id,create=False)
         add('path',system_id,str(target),'1' if fallback else '0')
-        for basename,size in rom_install.list_roms(app,system_id):
+        for basename, size, _ in rom_install.list_roms(app, system_id):
             if not _safe_field(basename,MAX_BASENAME_BYTES):
                 continue
             add('rom',system_id,basename,str(size))
@@ -124,15 +131,19 @@ def write_list(app,system_id,status,refresh=False,source_id=None):
         for cid,config in eligible.items():
             if 'catalog' not in config or (source_id is not None and cid!=source_id):continue
             data=providers.read_catalog_cache(app,config,system_id)
+            # Opening the platform itself is cache-only. A selected source or
+            # explicit refresh starts network requests for catalog metadata.
             stale=data is None or time.time()-data['fetched_at']>=providers.CATALOG_TTL
-            if (refresh or stale) and time.monotonic()<deadline:
+            fetch=refresh or load_more or (source_id is not None and stale)
+            if fetch and time.monotonic()<deadline:
                 try:
-                    data=providers.catalog_cached(app,config,system_id,refresh=refresh,
+                    data=providers.catalog_cached(app,config,system_id,refresh=refresh,load_more=load_more,
                          progress=lambda detail:status.write('checking',detail))
                 except (OSError,ValueError,http.client.HTTPException) as exc:
                     catalog_errors.append(providers.catalog_error_reason(exc)) # Preserve old valid cache.
-            elif refresh or stale:catalog_errors.append('Catalog request time limit exceeded')
+            elif fetch:catalog_errors.append('Catalog request time limit exceeded')
             if not data:continue
+            add('catalog-state',cid,str(data.get('pages_loaded',0)),'0' if data.get('exhausted',True) else '1')
             for item in data['items']:
                 if catalog_items>=1500 or used+len(item['title'].encode('utf-8'))+128>MAX_LIST_BYTES:
                     truncated=True;break
@@ -226,8 +237,8 @@ def download_catalog_item(app,system_id,status,spec,stream):
 def dispatch(action,app,system_id,status,value=None,*,stream,import_config):
     if action in ('rom-list','rom-list-refresh'):
         return write_list(app,system_id,status,refresh=action=='rom-list-refresh')
-    if action in ('catalog','catalog-refresh'):
-        return write_list(app,system_id,status,refresh=action=='catalog-refresh',source_id=value)
+    if action in ('catalog','catalog-refresh','catalog-load-more'):
+        return write_list(app,system_id,status,refresh=action=='catalog-refresh',source_id=value,load_more=action=='catalog-load-more')
     if action=='catalog-get':
         return download_catalog_item(app,system_id,status,value,stream)
     if action=='rom-config':
@@ -241,5 +252,12 @@ def dispatch(action,app,system_id,status,value=None,*,stream,import_config):
         # The native UI explicitly confirms a single selected file deletion.
         rom_install.delete_rom(app,system_id,value)
         status.write('complete','Selected ROM removed')
+        return
+    if action=='rom-launch':
+        selected_system(app,system_id)
+        # Launch ROM file
+        import rom_launch
+        rom_launch.launch(app,system_id,value,status=status)
+        status.write('complete',f'Launched {value}')
         return
     raise ValueError('Unsupported store')

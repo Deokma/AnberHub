@@ -22,7 +22,11 @@
         ".rar"
       ],
       "emulator_hint": "Nestopia / FCEUmm",
-      "max_size_mb": 64
+      "max_size_mb": 64,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "nestopia_libretro.so"
+      }
     },
     {
       "id": "snes",
@@ -50,7 +54,11 @@
       "max_size_mb": 64,
       "aliases": [
         "super-nintendo"
-      ]
+      ],
+      "launch": {
+        "emulator": "retroarch",
+        "core": "snes9x_libretro.so"
+      }
     },
     {
       "id": "gb",
@@ -73,7 +81,11 @@
       "max_size_mb": 32,
       "aliases": [
         "game-boy"
-      ]
+      ],
+      "launch": {
+        "emulator": "retroarch",
+        "core": "gambatte_libretro.so"
+      }
     },
     {
       "id": "gbc",
@@ -93,7 +105,11 @@
         ".rar"
       ],
       "emulator_hint": "Gambatte",
-      "max_size_mb": 32
+      "max_size_mb": 32,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "gambatte_libretro.so"
+      }
     },
     {
       "id": "gba",
@@ -113,7 +129,11 @@
         ".rar"
       ],
       "emulator_hint": "mGBA",
-      "max_size_mb": 64
+      "max_size_mb": 64,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mgba_libretro.so"
+      }
     },
     {
       "id": "megadrive",
@@ -140,7 +160,11 @@
       "max_size_mb": 128,
       "aliases": [
         "genesis"
-      ]
+      ],
+      "launch": {
+        "emulator": "retroarch",
+        "core": "genesis_plus_gx_libretro.so"
+      }
     },
     {
       "id": "segacd",
@@ -165,7 +189,11 @@
         ".rar"
       ],
       "emulator_hint": "Genesis Plus GX",
-      "max_size_mb": 1024
+      "max_size_mb": 1024,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "genesis_plus_gx_libretro.so"
+      }
     },
     {
       "id": "sega32x",
@@ -188,7 +216,11 @@
         ".rar"
       ],
       "emulator_hint": "PicoDrive",
-      "max_size_mb": 128
+      "max_size_mb": 128,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "picodrive_libretro.so"
+      }
     },
     {
       "id": "psx",
@@ -219,7 +251,11 @@
       "max_size_mb": 1024,
       "aliases": [
         "ps1"
-      ]
+      ],
+      "launch": {
+        "emulator": "retroarch",
+        "core": "pcsx_rearmed_libretro.so"
+      }
     },
     {
       "id": "nds",
@@ -240,7 +276,11 @@
         ".rar"
       ],
       "emulator_hint": "melonDS",
-      "max_size_mb": 512
+      "max_size_mb": 512,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "melonds_libretro.so"
+      }
     },
     {
       "id": "psp",
@@ -262,7 +302,11 @@
         ".rar"
       ],
       "emulator_hint": "PPSSPP",
-      "max_size_mb": 2048
+      "max_size_mb": 2048,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "ppsspp_libretro.so"
+      }
     },
     {
       "id": "n64",
@@ -284,7 +328,11 @@
         ".rar"
       ],
       "emulator_hint": "Mupen64Plus",
-      "max_size_mb": 256
+      "max_size_mb": 256,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mupen64plus_next_libretro.so"
+      }
     },
     {
       "id": "dreamcast",
@@ -311,7 +359,11 @@
         ".rar"
       ],
       "emulator_hint": "Flycast",
-      "max_size_mb": 2048
+      "max_size_mb": 2048,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "flycast_libretro.so"
+      }
     },
     {
       "id": "mame",
@@ -325,7 +377,11 @@
       ],
       "archive_extensions": [],
       "emulator_hint": "MAME",
-      "max_size_mb": 1024
+      "max_size_mb": 1024,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mame2003_plus_libretro.so"
+      }
     },
     {
       "id": "fbneo",
@@ -340,7 +396,11 @@
       ],
       "archive_extensions": [],
       "emulator_hint": "FinalBurn Neo",
-      "max_size_mb": 1024
+      "max_size_mb": 1024,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "fbneo_libretro.so"
+      }
     },
     {
       "id": "pico8",
@@ -362,7 +422,11 @@
         ".rar"
       ],
       "emulator_hint": "PICO-8 / Fake-08",
-      "max_size_mb": 16
+      "max_size_mb": 16,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "fake08_libretro.so"
+      }
     },
     {
       "id": "scummvm",
@@ -382,7 +446,11 @@
         ".rar"
       ],
       "emulator_hint": "ScummVM",
-      "max_size_mb": 16
+      "max_size_mb": 16,
+      "launch": {
+        "emulator": "scummvm",
+        "core": ""
+      }
     },
     {
       "id": "doom",
@@ -405,7 +473,11 @@
         ".rar"
       ],
       "emulator_hint": "PrBoom / GZDoom",
-      "max_size_mb": 512
+      "max_size_mb": 512,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "prboom_libretro.so"
+      }
     },
     {
       "id": "pcengine",
@@ -431,7 +503,11 @@
         ".rar"
       ],
       "emulator_hint": "Beetle PCE",
-      "max_size_mb": 1024
+      "max_size_mb": 1024,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mednafen_pce_libretro.so"
+      }
     },
     {
       "id": "ngpc",
@@ -453,7 +529,11 @@
         ".rar"
       ],
       "emulator_hint": "Beetle NeoPop",
-      "max_size_mb": 64
+      "max_size_mb": 64,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mednafen_ngp_libretro.so"
+      }
     },
     {
       "id": "wonderswan",
@@ -476,7 +556,11 @@
         ".rar"
       ],
       "emulator_hint": "Beetle Cygne",
-      "max_size_mb": 64
+      "max_size_mb": 64,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mednafen_wswan_libretro.so"
+      }
     },
     {
       "id": "vb",
@@ -498,7 +582,11 @@
         ".rar"
       ],
       "emulator_hint": "Beetle VB",
-      "max_size_mb": 64
+      "max_size_mb": 64,
+      "launch": {
+        "emulator": "retroarch",
+        "core": "mednafen_vb_libretro.so"
+      }
     }
   ]
 }

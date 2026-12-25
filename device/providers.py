@@ -516,7 +516,10 @@ def resolve(c,url,client,progress=lambda _:None,*,accept_url=archive_url):
 
 CATALOG_TTL=24*60*60
 CATALOG_MAX_BYTES=1024*1024
-CATALOG_MAX_SECONDS=90
+CATALOG_MAX_SECONDS=90  # legacy full-catalog CLI
+CATALOG_BATCH_SECONDS=30
+CATALOG_TOTAL_MAX_SECONDS=600
+CATALOG_TOTAL_MAX_PAGES=50
 _CATALOG_FIELDS={'list_url','next_page_regex','item_regex','item_url_group',
                  'item_title_group','max_pages','max_items','timeout'}
 
@@ -589,16 +592,19 @@ def _catalog_item(c,url,title):
             all(ord(ch) not in range(127,160) and ch not in '\u2028\u2029' for ch in title),'Invalid catalog item')
     return {'url':url,'title':title,'size':None}
 
-def catalog(c,system,client=None,progress=lambda _:None):
+def _catalog_walk(c,system,client,progress,*,pages,seconds,start=None,allow_resume=False):
+    """Bounded HTML metadata only; never resolve or download game archives."""
     require('catalog' in c,'Invalid catalog')
     url=_catalog_url(c,system)
+    if start is not None:url=exact_url(start,c)
     rule=c['catalog'];result=[];seen=set();visited=set()
-    client=client if client is not None else Client({**c,'timeout':rule['timeout'],'max_hops':min(40,rule['max_pages']*2)})
-    last=url;deadline=time.monotonic()+CATALOG_MAX_SECONDS
-    for page in range(rule['max_pages']):
+    client=client if client is not None else Client({**c,'timeout':rule['timeout'],'max_hops':min(40,pages*2)})
+    last=clean_ref(url);deadline=time.monotonic()+seconds
+    loaded=0;next_url=None
+    for page in range(pages):
         require(time.monotonic()<deadline,'Catalog request time limit exceeded')
         require(url not in visited,'Source link loop');visited.add(url)
-        progress(f'Reading source catalog page {page+1}')
+        progress(f'Loading catalog page {page+1}/{pages}')
         remaining=deadline-time.monotonic()
         require(remaining>0,'Catalog request time limit exceeded')
         alarm=signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(ProviderError('Catalog request time limit exceeded')))
@@ -615,20 +621,65 @@ def catalog(c,system,client=None,progress=lambda _:None):
         if c.get('required_license'):
             license=c['required_license'];values=[v for group in Page(body).values([{'css':license['css'],'attr':license['attr']}]) for v in group]
             require(any(v in license['values'] for v in values),'Required license marker not found')
-        last=clean_ref(final)
+        last=clean_ref(final);loaded+=1;valid_page_items=0
         for match in bounded_regex(rule['item_regex'],body,rule['max_items']+1):
             href=match.group(rule['item_url_group']);title=match.group(rule['item_title_group'])
             if not href or not title:continue
             try:item=_catalog_item(c,urljoin(final,html.unescape(href)),title)
             except ProviderError:continue
+            valid_page_items+=1
             if item['url'] not in seen:
                 seen.add(item['url']);result.append(item)
             if len(result)>=rule['max_items']:break
-        if len(result)>=rule['max_items'] or not rule.get('next_page_regex') or page+1>=rule['max_pages']:break
+        if len(result)>=rule['max_items'] or not valid_page_items or not rule.get('next_page_regex'):break
         nxt=choose(next(pattern_values([rule['next_page_regex']],body)),final,c,False)
-        if not nxt:break
+        require(time.monotonic()<deadline,'Catalog request time limit exceeded')
+        if not nxt or nxt in visited:break
+        if page+1>=pages:
+            if allow_resume:next_url=_safe_catalog_resume(c,nxt)
+            break
         url=nxt
-    return {'source':c['id'],'system':system,'fetched_at':int(time.time()),'last_url':last,'items':result}
+    require(time.monotonic()<deadline,'Catalog request time limit exceeded')
+    return {'source':c['id'],'system':system,'fetched_at':int(time.time()),'last_url':last,'items':result,
+            'next_url':next_url,'exhausted':next_url is None,'requested_pages':pages,'loaded_pages':loaded}
+
+def _safe_catalog_resume(c,url):
+    # Keep ordinary page numbers, never persist credentials or opaque query tokens.
+    exact_url(url,c)
+    query=parts(url).query
+    if len(url)>512 or (query and not re.fullmatch(r'(?:page|paged|p|offset|start)=[0-9]{1,9}(?:&(?:page|paged|p|offset|start)=[0-9]{1,9})*',query)):
+        return None
+    return url
+
+
+def catalog_batch(c,system,*,batch_pages=3,max_pages_total=CATALOG_TOTAL_MAX_PAGES,
+                  client=None,progress=lambda _:None,resume_from_url=None,pages_loaded=0,
+                  remaining_time=CATALOG_BATCH_SECONDS):
+    """Fetch one bounded batch of metadata. A resume URL is validated again."""
+    require(type(batch_pages) is int and 1<=batch_pages<=20 and type(max_pages_total) is int
+            and 1<=max_pages_total<=CATALOG_TOTAL_MAX_PAGES and type(pages_loaded) is int
+            and 0<=pages_loaded<=max_pages_total,'Invalid catalog')
+    start=_catalog_url(c,system)
+    if resume_from_url is not None:
+        require(_safe_catalog_resume(c,resume_from_url)==resume_from_url,'Invalid catalog cache')
+    count=min(batch_pages,c['catalog']['max_pages'],max_pages_total-pages_loaded)
+    if count==0:
+        return {'source':c['id'],'system':system,'fetched_at':int(time.time()),'last_url':clean_ref(start),
+                'items':[],'next_url':None,'exhausted':True,'requested_pages':batch_pages,'loaded_pages':0}
+    require(remaining_time>0,'Catalog request time limit exceeded')
+    data=_catalog_walk(c,system,client,progress,pages=count,seconds=min(CATALOG_BATCH_SECONDS,remaining_time),
+                       start=resume_from_url,allow_resume=True)
+    data['requested_pages']=batch_pages
+    if pages_loaded+data['loaded_pages']>=max_pages_total:
+        data.update(next_url=None,exhausted=True)
+    return data
+
+
+def catalog(c,system,client=None,progress=lambda _:None,**batch):
+    """Legacy full catalog; UI uses catalog_cached for bounded batches."""
+    if batch:return catalog_batch(c,system,client=client,progress=progress,**batch)
+    return _catalog_walk(c,system,client,progress,pages=c['catalog']['max_pages'],seconds=CATALOG_MAX_SECONDS)
+
 
 def _catalog_fingerprint(c):
     return hashlib.sha256(json.dumps(c,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -669,18 +720,47 @@ def read_catalog_cache(app,c,system,now=None):
             require(item=={**i,'size':None},'Invalid catalog cache')
             normalized.append(item)
         data['items']=normalized
+        if 'next_url' in data:
+            nxt=data['next_url']
+            require(nxt is None or (isinstance(nxt,str) and _safe_catalog_resume(c,nxt)==nxt),'Invalid catalog cache')
+            require(type(data.get('exhausted')) is bool and data['exhausted']==(nxt is None),'Invalid catalog cache')
+            pages=data.get('pages_loaded');started=data.get('cache_started_at')
+            require(type(pages) is int and 0<=pages<=CATALOG_TOTAL_MAX_PAGES and
+                    type(started) is int and 0<=started<=t,'Invalid catalog cache')
+        else:
+            data.update(next_url=None,exhausted=True,pages_loaded=0,cache_started_at=t)
         return data
     except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):return None
 
-def catalog_cached(app,c,system,*,refresh=False,client=None,progress=lambda _:None,now=None):
+def catalog_cached(app,c,system,*,refresh=False,load_more=False,client=None,progress=lambda _:None,now=None):
     name=_catalog_cache_name(c,system)
     old=read_catalog_cache(app,c,system,now)
     clock=time.time() if now is None else now
-    if not refresh and old is not None and clock-old['fetched_at']<CATALOG_TTL:return old
-    data=catalog(c,system,client,progress)
+    if not refresh and old is not None:
+        if load_more and old['exhausted']:return old
+        if not load_more and clock-old['fetched_at']<CATALOG_TTL:return old
+    # Expired snapshots without a continuation restart. An old partial snapshot
+    # may resume within its overall time budget.
+    resume=not refresh and old is not None and not old['exhausted'] and (
+        load_more or clock-old['cache_started_at']<CATALOG_TOTAL_MAX_SECONDS)
+    start=old['cache_started_at'] if resume else int(clock)
+    loaded=old['pages_loaded'] if resume else 0
+    data=catalog(c,system,client,progress,batch_pages=3,pages_loaded=loaded,
+                 resume_from_url=old['next_url'] if resume else None,
+                 remaining_time=CATALOG_TOTAL_MAX_SECONDS-(clock-start))
+    data['pages_loaded']=loaded+data['loaded_pages']
+    data['cache_started_at']=start
+    combined={i['url']:i for i in old['items']} if resume else {}
+    for item in data['items']:combined.setdefault(item['url'],item)
+    data['items']=list(combined.values())[:c['catalog']['max_items']]
+    if len(data['items'])>=c['catalog']['max_items']:
+        data.update(next_url=None,exhausted=True)
     data['config_sha256']=_catalog_fingerprint(c)
     data['fetched_at']=int(clock)
     raw=json.dumps(data,ensure_ascii=False).encode()
+    while len(raw)>CATALOG_MAX_BYTES and data['items']:
+        data['items'].pop()
+        raw=json.dumps(data,ensure_ascii=False).encode()
     require(len(raw)<=CATALOG_MAX_BYTES,'Invalid catalog cache')
     with _catalog_cache_dir(app,True) as directory:
         tmp='.catalog-'+uuid.uuid4().hex+'.tmp'
