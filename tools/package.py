@@ -3,7 +3,7 @@
 import argparse, base64, gzip, hashlib, io, tarfile, zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-VERSION="0.2.13"
+VERSION="0.2.14"
 def add_zip(z,path,content,executable=False):
     i=zipfile.ZipInfo(path,(2026,1,1,0,0,0));i.create_system=3;i.external_attr=(0o100755 if executable else 0o100644)<<16
     i.compress_type=zipfile.ZIP_DEFLATED;z.writestr(i,content)
@@ -18,7 +18,7 @@ def build_manager():
         # the default system registry are embedded in its manage.sh Python payload.
         store.writestr("__main__.py","import sys\nfrom store_install import main\nraise SystemExit(main(sys.argv[1:]))\n")
         for module in ("store_install.py","providers.py","archive_reader.py","source_bridge.py",
-                       "systems.py","systems.json","rom_install.py","rom_sources.py"):
+                       "systems.py","systems.json","rom_install.py","rom_sources.py","rom_launch.py"):
             store.writestr(module,(ROOT/"device"/module).read_bytes())
         for module in ("recipes.py","link_core.py","store_discovery.py","transport.py"):
             store.writestr(module,(ROOT/"link"/module).read_bytes())
