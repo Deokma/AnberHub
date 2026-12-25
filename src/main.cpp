@@ -282,6 +282,10 @@ int main(int argc,char**argv){
     if(startLibrary)openLibrary();else if(startDownloads)openDownloads();
     else if(startWizard||(home&&screenshot.empty()&&setup_wizard::shouldOffer(linkDir)))openWizard(false);
 
+    // ROM launch state
+    bool romLaunchPending=false;
+    std::string romLaunchSystem,romLaunchFile;
+
     const auto phaseFile=linkDir/".anberhub-install-state";
     const auto storeFile=linkDir/".store-status";
     auto installing=[&](){if(job>0&&mode==7)return true;if(job>0&&(mode==5||mode==6)){auto st=owned_store::read(storeFile);return st&&st->mode=="installing";}if(job<=0||mode!=2)return false;std::ifstream in(phaseFile);std::string phase;return bool(std::getline(in,phase))&&phase=="installing";};
@@ -409,7 +413,17 @@ int main(int argc,char**argv){
             return;
         }
         if(romStage==9){
-            if(action==6||action==5){romStage=1;return;}
+            if(action==6){romStage=1;return;}
+            if(action==5&&rom_ui::basename_ok(romInfoName)){
+                // Launch the ROM file
+                if(startRom("rom-launch",romSystem,romInfoName)){
+                    romLaunchSystem=romSystem;
+                    romLaunchFile=romInfoName;
+                    romStage=1;
+                    // Note: AnberHub will exit when emulator launches
+                }
+                return;
+            }
             if(action==8&&rom_ui::basename_ok(romInfoName)&&rom_ui::filename_label(romInfoName).size()<=320){romDeleteName=romInfoName;romStage=5;}return;
         }
         // Shoulders switch tabs; D-pad navigates cards or entries.
@@ -718,6 +732,17 @@ int main(int argc,char**argv){
                 if(snapshot&&(romStage==0||(snapshot->system(romSystem)&&snapshot->folder(romSystem)))){romSnapshot=std::move(snapshot);if(auto* active=romSnapshot->system(romSystem))romSystemName=active->name;auto st=owned_store::read(storeFile);romMessage.clear();if(st&&st->detail!="ROM platforms ready"&&st->detail!="Catalog ready")romMessage=st->detail;}
                 else {auto st=owned_store::read(storeFile);romMessage=st&&st->mode=="error"?st->detail:"Could not read the library. Press Start to retry.";}
                 filterRomFiles();romRow=std::clamp(romRow,0,std::max(0,romCount()-1));
+            }else if(romAction=="rom-launch"){
+                // ROM launch completed (emulator exited)
+                if(ok){
+                    // Restart AnberHub
+                    romLaunchPending=true;
+                    running=false;
+                }else{
+                    auto st=owned_store::read(storeFile);
+                    romMessage=st&&!st->detail.empty()?st->detail:"ROM launch failed";
+                    if(home)romPending.clear();else romPending=romSystem.empty()?"all":romSystem;
+                }
             }else{
                 auto st=owned_store::read(storeFile);
                 romMessage=st&&!st->detail.empty()?st->detail:ok?"ROM operation complete":"ROM operation failed";
@@ -1135,7 +1160,7 @@ int main(int argc,char**argv){
                 paragraph(r,58,118,524,2,light,rom_ui::filename_label(romInfoName),5,24);
                 label(r,58,255,"File size: "+rom_ui::size_text(romInfoSize),1,muted);
                 if(folder)paragraph(r,58,281,524,1,muted,folder->path,3,18);
-                fit(r,58,380,"Y Remove (confirmation)     B Back",2,accent,524);
+                fit(r,58,380,"A Launch game     Y Remove (confirmation)     B Back",2,accent,524);
             }
             if(romStage==4||romStage==5||romStage==7){
                 bool deleting=romStage==5;
@@ -1345,6 +1370,14 @@ int main(int argc,char**argv){
         std::vector<std::string> args{bin.string(),"--catalog",catalog.string(),"--manager",nextManager.string(),"--autoinstall",autoinstall.string()};
         if(windowed)args.emplace_back("--windowed");std::vector<char*> av;for(auto& v:args)av.push_back(v.data());av.push_back(nullptr);
         execv(bin.c_str(),av.data());return 4;
+    }
+    if(romLaunchPending){
+        // Restart AnberHub after ROM launch
+        std::vector<std::string> args{argv[0],"--catalog",catalog.string(),"--manager",manager.string(),"--autoinstall",autoinstall.string(),"--source","6"};
+        if(windowed)args.emplace_back("--windowed");
+        std::vector<char*> av;for(auto& x:args)av.push_back(x.data());av.push_back(nullptr);
+        execv("/proc/self/exe",av.data());
+        return 4;
     }
     if(launchSelected&&launchGame&&my_library::isLauncher(*launchGame,linkDir,portsRoot)){
         auto absolute=fs::absolute(launchGame->path);
