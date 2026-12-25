@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased - ROM library interface
+
+- Separate installed games, browsing and source management. Add cover galleries, search, list/grid views and platform photographs with attribution.
+- Load cover artwork asynchronously with a bounded cache and no game-file requests.
+
 ## 0.2.13 — catalog diagnostics
 
 - Show a safe HTTP status, DNS, TLS, timeout or cache error for failed catalog refreshes. Existing cache stays intact and failed requests are not retried.

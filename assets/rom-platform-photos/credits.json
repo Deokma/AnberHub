@@ -1,0 +1,173 @@
+{
+  "nes": {
+    "file": "NES-Console-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:NES-Console-Set.png#filehistory",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 300,
+    "height": 197,
+    "bytes": 13732,
+    "revision": "2010-09-07T13:38:44Z"
+  },
+  "snes": {
+    "file": "SNES-Mod1-Console-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:SNES-Mod1-Console-Set.png",
+    "artist": "Evan-Amos",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
+    "width": 300,
+    "height": 143,
+    "bytes": 8972
+  },
+  "gb": {
+    "file": "Game-Boy-Original.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Game-Boy-Original.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 129,
+    "height": 216,
+    "bytes": 5846
+  },
+  "gbc": {
+    "file": "Game-Boy-Color-Purple.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Game-Boy-Color-Purple.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 128,
+    "height": 216,
+    "bytes": 6256
+  },
+  "gba": {
+    "file": "Nintendo-Game-Boy-Advance-Purple-FL.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Purple-FL.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 291,
+    "height": 191,
+    "bytes": 7908
+  },
+  "megadrive": {
+    "file": "Sega-Genesis-Mod1-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Sega-Genesis-Mod1-Set.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 300,
+    "height": 126,
+    "bytes": 9728
+  },
+  "segacd": {
+    "file": "Sega-CD-Model2-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Sega-CD-Model2-Set.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 300,
+    "height": 170,
+    "bytes": 10096
+  },
+  "sega32x": {
+    "file": "Sega-Genesis-Model2-32X.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Sega-Genesis-Model2-32X.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 277,
+    "height": 216,
+    "bytes": 11056
+  },
+  "psx": {
+    "file": "PSX-Console-wController.png",
+    "source": "https://commons.wikimedia.org/wiki/File:PSX-Console-wController.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 300,
+    "height": 136,
+    "bytes": 8994
+  },
+  "nds": {
+    "file": "Nintendo-DS-Lite-Black-Open.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Nintendo-DS-Lite-Black-Open.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 260,
+    "height": 216,
+    "bytes": 8094
+  },
+  "psp": {
+    "file": "Sony-PSP-1000-Body.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Sony-PSP-1000-Body.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 300,
+    "height": 166,
+    "bytes": 10570
+  },
+  "n64": {
+    "file": "N64-Console-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:N64-Console-Set.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 300,
+    "height": 162,
+    "bytes": 10630
+  },
+  "dreamcast": {
+    "file": "Dreamcast-Console-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Dreamcast-Console-Set.png",
+    "artist": "Evan-Amos",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0",
+    "width": 300,
+    "height": 140,
+    "bytes": 9586
+  },
+  "pcengine": {
+    "file": "PC-Engine-Console-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:PC-Engine-Console-Set.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 298,
+    "height": 119,
+    "bytes": 5970
+  },
+  "ngpc": {
+    "file": "Neo-Geo-Pocket-Color-Blue-Left.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Neo-Geo-Pocket-Color-Blue-Left.png",
+    "artist": "Evan-Amos",
+    "license": "CC0",
+    "license_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "width": 298,
+    "height": 216,
+    "bytes": 11794
+  },
+  "wonderswan": {
+    "file": "WonderSwan-Black-Left.png",
+    "source": "https://commons.wikimedia.org/wiki/File:WonderSwan-Black-Left.png",
+    "artist": "Evan-Amos",
+    "license": "CC0",
+    "license_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "width": 300,
+    "height": 213,
+    "bytes": 12330
+  },
+  "vb": {
+    "file": "Virtual-Boy-Set.png",
+    "source": "https://commons.wikimedia.org/wiki/File:Virtual-Boy-Set.png",
+    "artist": "Evan-Amos",
+    "license": "Public domain",
+    "license_url": "",
+    "width": 168,
+    "height": 216,
+    "bytes": 13324
+  }
+}

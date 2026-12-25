@@ -17,6 +17,7 @@ namespace rom_ui {
 namespace fs=std::filesystem;
 struct System {std::string id,name,hint;};
 struct Source {std::string id,name,system;std::vector<std::string> scope;bool scoped=false,catalog=false;};
+struct CatalogState {std::string source;int pages;bool more;};
 struct Available {std::string source,title,token;};
 struct Rom {std::string system,name;std::uint64_t size;};
 struct Folder {std::string system,path;bool fallback;};
@@ -25,6 +26,11 @@ struct Snapshot {
     std::vector<Source> sources;
     std::vector<Rom> roms;
     std::vector<Available> available;
+    std::vector<CatalogState> catalogs;
+    const CatalogState* catalogState(const std::string& id)const {
+        auto it=std::find_if(catalogs.begin(),catalogs.end(),[&](const auto& c){return c.source==id;});
+        return it==catalogs.end()?nullptr:&*it;
+    }
     std::vector<Folder> paths;
     const System* system(const std::string& id) const {
         auto it=std::find_if(systems.begin(),systems.end(),[&](const auto& s){return s.id==id;});
@@ -81,6 +87,10 @@ inline std::optional<Snapshot> read(const fs::path& app){
             if(it==out.sources.end()||(v[2]!="-"&&!custom_sources::id_ok(v[2]))||(v[3]!="0"&&v[3]!="1")||it->scope.size()>=64)return {};
             if(std::find(it->scope.begin(),it->scope.end(),v[2])!=it->scope.end())return {};
             it->scoped=true;it->catalog=it->catalog||v[3]=="1";it->scope.push_back(v[2]);
+        }else if(v[0]=="catalog-state"){
+            if(v[2].empty()||v[2].size()>2||v[2].find_first_not_of("0123456789")!=std::string::npos||(v[3]!="0"&&v[3]!="1")||out.catalogState(v[1]))return {};
+            int pages=std::stoi(v[2]);if(pages>50)return {};
+            out.catalogs.push_back({v[1],pages,v[3]=="1"});
         }else if(v[0]=="available"){
             if(!plain_text(v[2],400)||v[3]!=std::to_string(out.available.size())||out.available.size()>=1500)return {};
             if(v.size()==5&&(v[4].size()!=64||v[4].find_first_not_of("0123456789abcdef")!=std::string::npos))return {};
@@ -97,11 +107,12 @@ inline std::optional<Snapshot> read(const fs::path& app){
     if(out.systems.empty()||out.paths.size()>1)return {};
     for(const auto& s:out.sources)if(!s.system.empty()&&!out.system(s.system))return {};
     for(const auto& s:out.sources)for(const auto& id:s.scope)if(id!="-"&&!out.system(id))return {};
-    if(!out.available.empty()){
+    if(!out.available.empty()||!out.catalogs.empty()){
         if(out.paths.size()!=1)return {};
         std::set<std::string> catalogSources;
         for(const auto& s:out.eligible(out.paths.front().system))if(s.catalog)catalogSources.insert(s.id);
         for(const auto& a:out.available)if(!catalogSources.count(a.source))return {};
+        for(const auto& c:out.catalogs)if(!catalogSources.count(c.source))return {};
     }
     for(const auto& f:out.paths)if(!out.system(f.system))return {};
     for(const auto& f:out.roms)if(!out.system(f.system)||!out.folder(f.system))return {};

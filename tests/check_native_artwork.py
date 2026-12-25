@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix="anberhub-artwork-") as tmp:
     curl.write_text("""#!/bin/sh
 set -eu
 while [ "$#" -gt 0 ]; do
-  case "$1" in -o) out="$2";shift;; https://*) [ "$1" = 'https://oldbits.net/media/covers/alienhominid_lb.webp' ] || exit 4;; esac
+  case "$1" in -o) out="$2";shift;; https://*) [ "$1" = 'https://oldbits.net/media/covers/alienhominid_lb.webp' ] || [ "$1" = 'https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/Metroid%20%28USA%29.png' ] || exit 4;; esac
   shift
 done
 cp "$FIXTURE" "$out"

@@ -1,0 +1,25 @@
+ROM platform photographs (resized, cropped to existing transparency, WebP encoded).
+Original hardware photographs are from Wikimedia Commons; names/logos identify the hardware.
+CC BY-SA images and their resized versions retain the indicated license.
+nes: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:NES-Console-Set.png#filehistory
+  Photo revision: 2010-09-07T13:38:44Z
+snes: Evan-Amos — CC BY-SA 3.0 — https://commons.wikimedia.org/wiki/File:SNES-Mod1-Console-Set.png
+  License: https://creativecommons.org/licenses/by-sa/3.0
+gb: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Game-Boy-Original.png
+gbc: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Game-Boy-Color-Purple.png
+gba: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Purple-FL.png
+megadrive: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Sega-Genesis-Mod1-Set.png
+segacd: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Sega-CD-Model2-Set.png
+sega32x: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Sega-Genesis-Model2-32X.png
+psx: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:PSX-Console-wController.png
+nds: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Nintendo-DS-Lite-Black-Open.png
+psp: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Sony-PSP-1000-Body.png
+n64: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:N64-Console-Set.png
+dreamcast: Evan-Amos — CC BY-SA 3.0 — https://commons.wikimedia.org/wiki/File:Dreamcast-Console-Set.png
+  License: https://creativecommons.org/licenses/by-sa/3.0
+pcengine: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:PC-Engine-Console-Set.png
+ngpc: Evan-Amos — CC0 — https://commons.wikimedia.org/wiki/File:Neo-Geo-Pocket-Color-Blue-Left.png
+  License: http://creativecommons.org/publicdomain/zero/1.0/deed.en
+wonderswan: Evan-Amos — CC0 — https://commons.wikimedia.org/wiki/File:WonderSwan-Black-Left.png
+  License: http://creativecommons.org/publicdomain/zero/1.0/deed.en
+vb: Evan-Amos — Public domain — https://commons.wikimedia.org/wiki/File:Virtual-Boy-Set.png
