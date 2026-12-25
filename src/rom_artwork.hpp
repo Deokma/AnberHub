@@ -1,5 +1,6 @@
 #pragma once
 #include "artwork.hpp"
+#include "rom_title_match.hpp"
 #include <iomanip>
 #include <sstream>
 #include <string_view>
@@ -59,12 +60,16 @@ inline std::vector<std::string> urls(const Request& req){
     if(!p||!p->libretro[0]||n.empty())return {};
     std::string repo=p->libretro;std::replace(repo.begin(),repo.end(),' ','_');
     auto root="https://raw.githubusercontent.com/libretro-thumbnails/"+escape(repo)+"/master/Named_Boxarts/";
-    std::vector<std::string> out={root+escape(n)+".png"};
-    // Deterministic limited fallback for unqualified catalog titles, never
-    // approximate/fuzzy matching of other games.
+    std::vector<std::string> out;
+    auto append=[&](const std::string& title){auto u=root+escape(title)+".png";if(std::find(out.begin(),out.end(),u)==out.end())out.push_back(std::move(u));};
+    // Match canonical public filenames by title and region before making any
+    // network request. This is separate from the user's ROM source entirely.
+    for(const auto& match:rom_title_match::candidates(req.system,n))append(match);
+    if(!out.empty())return out;
+    // Deterministic fallback for new/unindexed titles, never fuzzy matching.
+    append(n);
     if(n.find('(')==std::string::npos&&n.find('[')==std::string::npos){
-        out.push_back(root+escape(n+" (USA)")+".png");
-        out.push_back(root+escape(n+" (World)")+".png");
+        append(n+" (USA)");append(n+" (World)");
     }
     return out;
 }
@@ -109,22 +114,30 @@ class Gallery {
     std::atomic<bool> stop_{false};std::mutex mutex_;std::condition_variable changed_;
     std::optional<Request> request_;std::optional<Result> result_;std::thread thread_;
     std::map<std::string,Tile> tiles_;std::string pending_;std::vector<Request> wanted_;Uint32 since_=0;
-    bool fetch(const std::string& url,const fs::path& file){
+    int fetchAttempt(const std::string& url,const fs::path& file,bool ipv4){
         // Fixed public thumbnail service only, never provider-supplied URLs,
         // cookies, AJAX steps, redirects, or ROM data.
         std::vector<std::string> args={"curl","--disable","--fail","--silent","--proto","=https",
-            "--connect-timeout","3","--max-time","5","--max-filesize",std::to_string(artwork::MaxFile),
+            "--connect-timeout","4","--max-time","8","--max-filesize",std::to_string(artwork::MaxFile),
             "-o",file.string(),url};
+        if(ipv4)args.insert(args.begin()+2,"-4");
         std::vector<char*> argv;for(auto& x:args)argv.push_back(x.data());argv.push_back(nullptr);
-        pid_t pid;if(posix_spawnp(&pid,"curl",nullptr,nullptr,argv.data(),environ)!=0)return false;
+        pid_t pid;if(posix_spawnp(&pid,"curl",nullptr,nullptr,argv.data(),environ)!=0)return -1;
         int status=0;
         for(;;){
             auto r=waitpid(pid,&status,WNOHANG);
-            if(r==pid)return WIFEXITED(status)&&WEXITSTATUS(status)==0;
-            if(r<0&&errno!=EINTR)return false;
-            if(stop_){kill(pid,SIGTERM);while(waitpid(pid,&status,0)<0&&errno==EINTR){}return false;}
+            if(r==pid)return WIFEXITED(status)?WEXITSTATUS(status):-1;
+            if(r<0&&errno!=EINTR)return -1;
+            if(stop_){kill(pid,SIGTERM);while(waitpid(pid,&status,0)<0&&errno==EINTR){}return -1;}
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
         }
+    }
+    bool fetch(const std::string& url,const fs::path& file){
+        // muOS networks with broken IPv6/DNS can time out before fetching art.
+        // Prefer IPv4; only retry address/connect/timeouts without forcing IPv4.
+        const int rc=fetchAttempt(url,file,true);
+        if(rc==0)return true;
+        return !stop_&&(rc==6||rc==7||rc==28)&&fetchAttempt(url,file,false)==0;
     }
     artwork::Image load(const Request& req){
         auto im=local(app_,muos_,req);if(im.w)return im;

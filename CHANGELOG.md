@@ -4,6 +4,7 @@
 
 - Separate installed games, browsing and source management. Add cover galleries, search, list/grid views and platform photographs with attribution.
 - Load cover artwork asynchronously with a bounded cache and no game-file requests.
+- Resolve public box art by normalized title, punctuation and region using an offline filename index for 18 platforms (52,979 entries). Prefer IPv4 for artwork and retain bounded automatic fallback on connection errors.
 
 - Fetch up to three pages at a time; Load more appends a deduplicated batch. Refresh starts from page one and preserves the previous cache on errors.
 - Per-source/platform cache records continuation, exhaustion and page count. A 30-second batch and 600-second session budget apply; full CLI catalog remains compatible.
