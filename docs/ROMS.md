@@ -1,6 +1,6 @@
 # AnberHub — библиотека ROM (локальный Preview)
 
-AnberHub не поставляет ROM-файлы и не настраивает источники; пользователь сам добавляет источники и отвечает за соблюдение их правил. Используй собственные законно полученные файлы и разрешённые правообладателем загрузки. Никаких BIOS, ключей, коммерческих файлов или обхода авторизации в приложении нет.
+AnberHub is a launcher and library manager; content acquisition is user-driven. Sources are added by the user via sources.json. AnberHub does not ship source configurations. Users are responsible for complying with source terms and using only files they are authorized to use.
 
 ## На консоли
 

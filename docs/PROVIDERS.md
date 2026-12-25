@@ -25,7 +25,7 @@ tools/package.py             сборка прежнего трёхфайлов�
   "id": "my-backups",
   "name": "My legal backups",
   "base_url": "https://example.test",
-  "license_note": "Only my original game files",
+  "license_note": "Description of source terms",
   "allowed_hosts": ["example.test", "cdn.example.test"],
   "platform_map": {"PC":"windows","GBA":"gba"},
   "game_url_template": "{base_url}/{platform}/{game}",
@@ -40,8 +40,8 @@ tools/package.py             сборка прежнего трёхфайлов�
 }
 ```
 
-- `id`: lowercase ASCII, 1–40 символов; латинские буквы, цифры, `_`, `-`. `name` и `license_note` — подписи, не подтверждение права скачивать. `base_url` обязателен. `allowed_hosts`: до 16 точных хостов, включая базовый; без wildcard, только HTTPS/443. Все переходы и редиректы проходят одну проверку, в том числе CDN.
-- `game_url_template`: допускаются `{base_url}`, `{platform}`, `{game}`, `{repo}`. UI принимает явный URL либо `auto`; `auto` подставляет PC и slug названия выбранного порта. `repo` задаётся при вызове `game_url` из API, а не угадывается. Не все порты имеют рецепт, пока доступно 7 существующих рецептов. Свободно распространяемые ROM из примеров не устанавливаются как порт автоматически.
+- `id`: lowercase ASCII, 1–40 символов; латинские буквы, цифры, `_`, `-`. `name` и `license_note` — описательные поля для идентификации источника. `base_url` обязателен. `allowed_hosts`: до 16 точных хостов, включая базовый; без wildcard, только HTTPS/443. Все переходы и редиректы проходят одну проверку, в том числе CDN.
+- `game_url_template`: допускаются `{base_url}`, `{platform}`, `{game}`, `{repo}`. UI принимает явный URL либо `auto`; `auto` подставляет PC и slug названия выбранного порта. `repo` задаётся при вызове `game_url` из API, а не угадывается. Не все порты имеют рецепт, пока доступно 7 существующих рецептов.
 - `selectors` для HTML-переходов, `archive_selectors` для ссылок на архив. CSS-подмножество: `tag`, `.class`, `#id`, `[attr]`, `[attr="value"]`, `^=`, `$=`, `*=`; комбинации одного элемента, без descendant/combinator/`:has`, XPath и JS. `attr`: `href`, `src`, `data-url`, `content`. Если найдено несколько подходящих URL, загрузка останавливается, конфиг нужно уточнить.
 - `archive_patterns` ищет ссылки в HTML, `inline_patterns` — строки внутри `<script>`, без выполнения кода. Regex с 0–1 захватывающей группой; совпадение ограничено по времени и объёму. Поддерживаются пути `.zip`, `.7z`, `.rar`, с query у ссылки полученной от сайта; введённые в UI адреса без query/секретов. Формы логина, JavaScript-генерируемые URL и CAPTCHA не поддерживаются. Для документированных и разрешённых API доступен опциональный блок ajax_steps.
 - `headers`: только `User-Agent`, `Referer`, `Cookie`. Cookie вводится владельцем только в локальный конфиг, передаётся только базовому хосту, не журналируется. Referer явно настроенного HTTPS-хоста из allowed_hosts, без query; автоматический Referer только для того же хоста. Удалённый JSON с Cookie отвергается. Не коммитить персональный `sources.json`; на FAT/exFAT права файла не являются надёжной защитой токенов.
@@ -72,7 +72,7 @@ tools/package.py             сборка прежнего трёхфайлов�
 
 ## Примеры
 
-`examples/sources.json` — три **шаблона для ручной проверки**, не автоматические каталоги и не испытанные загрузки. У itch.io разрешены только опубликованные автором прямые GET-архивы; если страница требует кнопки покупки, JS или авторизации, адаптер честно не работает. Пример лицензии: [DMG vs. Super Game Boy](https://drludos.itch.io/dmg-vs-super-game-boy). Для GitHub [официальная документация](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) описывает release assets; [Big2Small](https://github.com/mdsteele/big2small) — GPL-3 исходный код. У archive.org требуется явный public-domain/CC0 маркер и проверка права. Если сайт изменил разметку или требует зеркала, настраивать только проверенные разрешённые ссылки. Никаких коммерческих ROM, музыкальных файлов или готовых игровых данных в примерах и релизе нет. Никакие игровые архивы внешне не скачивались при реализации.
+`examples/sources.json` — три **шаблона для ручной проверки**, не автоматические каталоги. Шаблоны используют домен `example.test` для демонстрации структуры конфигурации. Конфигурации источников добавляются пользователем вручную; AnberHub does not ship active source configurations.
 
 ## Сборка и запуск ARM64
 

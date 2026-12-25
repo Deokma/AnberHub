@@ -4,6 +4,10 @@ Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / mu
 
 **0.2.13 ARM64 preview. Not an official PortMaster or OldBits product. Tested with Linux SDL host and synthetic authorized packages; physical handheld verification is pending.**
 
+## Incremental source catalogs (unreleased)
+
+ROM source browsing is cache-first. Selecting a source loads up to three metadata pages; use the last row, **Load more**, for the next batch. Start refreshes the selected source. The existing list stays visible during a batch and the previous cache survives errors. Requests have a 30-second batch budget; the session has a 50-page, 600-second ceiling. Only validated metadata is listed. Catalog download authorization remains unchanged.
+
 ## Source catalogs (0.2.9 preview)
 
 One authorized JSON source can now map multiple ROM platforms using the existing `platform_map`. ROMs loads a 24h per-source/platform metadata cache, lists available titles separately from installed files, and refreshes with Start. See [source catalog configuration and limits](docs/SOURCE_CATALOG.md). No source or archive is automatically installed.
@@ -62,13 +66,13 @@ Open **Home → Settings → Appearance**. Change a value with Left/Right (or A)
 - Deokma port ZIPs: Everlasting Summer from the public source revision bd3ff4b (Knulli-tested; muOS pending) and Sonic DX R12 UI-cache test preview can be downloaded directly into anberhub/downloads for manual installation. Existing known R10/R11 installations (including the original sonicdx-r10-test directory) offer A: UPDATE R12 TEST; the updater verifies a pinned SHA-256, replaces only sonic-dx.aarch64, and preserves sonic-dx.aarch64.before-r12. Saves, disc images, settings and caches are untouched. Do not update during gameplay. R12 corrects two reproduced renderer cache issues; in-game subtitles still require hardware verification. [Corresponding R12 source](https://deokma.github.io/AnberHub/download/ports/sonicdx-muos-r12-ui-cache-source.tar.gz). No game files included. Harry Potter, Graveyard Keeper and Tiny Bunny are listed as porting, no published build yet.
 - Native SDL2 640×480 UI built for AArch64 (Cortex-A53, glibc max 2.34); the on-device installer and source backend use Python 3.
 - Catalog refresh on launch and via Start; previous catalog is retained when offline.
-- Compatible official PortMaster installation: choose A, confirm, download to the existing autoinstall directory, check size and upstream MD5, and invoke the installed official HarbourMaster CLI on that exact ZIP. No custom archive extraction. If the CLI is unavailable or fails, keep the verified ZIP for the normal PortMaster autoinstall workflow; do not report it installed. Existing differing ZIPs are never overwritten. Commercial ports still require the user’s owned game files.
+- Compatible official PortMaster installation: choose A, confirm, download to the existing autoinstall directory, check size and upstream MD5, and invoke the installed official HarbourMaster CLI on that exact ZIP. No custom archive extraction. If the CLI is unavailable or fails, keep the verified ZIP for the normal PortMaster autoinstall workflow; do not report it installed. Existing differing ZIPs are never overwritten. Ports may require the user's owned game files.
 - HTTPS release manifest, SHA256 validation, a user-confirmed update offer, retained previous version, and rollback. Only known files of older AnberHub-owned releases are cleaned; saves, ROMs and other ports are untouched.
 - Independent [GitHub Pages](https://deokma.github.io/AnberHub/) Explorer-style library: floating Aurora wallpaper, fixed-size artwork slots, asynchronous decoding, lazy loading, and incremental results. Own-port WebP covers are local; upstream artwork is displayed from the original services when available. Metadata refreshes daily.
 
 ## Install the preview (experimental)
 
-Download [AnberHub-muOS-preview.zip](https://deokma.github.io/AnberHub/download/AnberHub-muOS-preview.zip). Extract **both** AnberHub.sh and the sibling anberhub directory into the muOS Ports folder, then launch AnberHub. A supported PortMaster autoinstall directory and curl, sha256sum, tar are required for installation/updating; browsing works offline. The app does not install firmware or fetch commercial game content. OldBits uses its original installed Hub; there is no documented per-game public installation API. AnberHub returns to the selected catalog entry after the Hub closes.
+Download [AnberHub-muOS-preview.zip](https://deokma.github.io/AnberHub/download/AnberHub-muOS-preview.zip). Extract **both** AnberHub.sh and the sibling anberhub directory into the muOS Ports folder, then launch AnberHub. A supported PortMaster autoinstall directory and curl, sha256sum, tar are required for installation/updating; browsing works offline. AnberHub is a launcher and library manager; content acquisition is user-driven. OldBits uses its original installed Hub; there is no documented per-game public installation API. AnberHub returns to the selected catalog entry after the Hub closes.
 
 OldBits is split into Released (Available), Early access, and Upcoming (Coming soon / In development). The main library omits upcoming OldBits games; all statuses refresh with the upstream catalog. Upcoming entries are informational only. If its Hub is already installed on the SD card, select a released or early-access OldBits entry, press A, and confirm the external app handoff. No files are installed by AnberHub for OldBits.
 
@@ -130,7 +134,7 @@ See [provider configuration and ARM64 build instructions](docs/PROVIDERS.md). Im
 - The system registry describes safe relative folder aliases, file extensions, archive policies and size limits. AnberHub chooses an existing ROM root, or uses its private `anberhub/roms` fallback with an explicit warning. That fallback may require manual firmware configuration.
 - Source files use the same validated `sources.json` schema, with optional `system` (for example `psx`). Add an authorized provider, select the platform and enter the game page URL explicitly. No source-specific parser or real ROM endpoint ships with AnberHub.
 - Downloads are staged and verified, up to 8 GiB compressed and expanded and up to eight matching files per installation. Existing content and saves are never overwritten. Arcade ROM sets remain intact rather than being flattened. AnberHub does not start emulators.
-- AnberHub не поставляет ROM-файлы и не настраивает источники; пользователь сам добавляет источники и отвечает за соблюдение их правил.
+- Sources are added by the user via sources.json. AnberHub does not ship source configurations.
 - See [ROM library setup and limits](docs/ROMS.md). Real hardware firmware scanner behavior and external source APIs remain unverified.
 
 ## Next milestones
@@ -138,6 +142,6 @@ See [provider configuration and ARM64 build instructions](docs/PROVIDERS.md). Im
 - Real hardware controls, network, install/runtime integration and thermal/memory verification.
 - Verify the official PortMaster installer on actual hardware and complete secure GOG account sign-in.
 - OldBits: catalogue metadata and a user-confirmed handoff to an existing local OldBits Hub installation. No game-specific parameters or hidden download calls; after the external app exits, AnberHub restores the OldBits tab. Direct package installation requires a documented, authorized game-free source.
-- User-owned ROM import and authorized homebrew downloads; no commercial ROM scraping, unauthorized download endpoints or game data hosted.
+- User-owned ROM import and authorized homebrew downloads; AnberHub does not host or distribute game content.
 
 All game rights remain with their holders. PortMaster and OldBits are separate projects; entries link to their original source.
