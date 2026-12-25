@@ -70,7 +70,9 @@ def catalog_item_token(config,system,item):
 
 
 def catalog_downloadable(config,system,item):
-    return not accepts_url(item['url'],system)
+    # Browsing metadata is independent of permission to download.
+    return bool(config.get('required_license') and not config.get('ajax_steps')
+                and not config.get('inline_patterns') and not accepts_url(item['url'],system))
 
 
 def write_list(app,system_id,status,refresh=False,source_id=None,load_more=False):

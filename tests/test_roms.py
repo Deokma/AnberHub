@@ -153,7 +153,7 @@ class RomTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.rom_install(tmp, self.app, 'gba', self.status)
         self.assertEqual(installed.read_bytes(), FIXTURE)
-        self.assertIn(('fixture.gba', len(FIXTURE)), r.list_roms(self.app, 'gba'))
+        self.assertIn(('fixture.gba', len(FIXTURE), str(target)), r.list_roms(self.app, 'gba'))
         (target / 'fixture.sav').write_bytes(b'local save')
         with self.assertRaises(ValueError):
             r.delete_rom(self.app, 'gba', 'fixture.sav')
