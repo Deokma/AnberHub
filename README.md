@@ -2,7 +2,11 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**0.3.0 is a local test build.** The published preview remains 0.2.14. This is an independent project. Physical RG40XX H verification is pending.
+**[Download AnberHub 0.3.0 for ARM64](https://deokma.github.io/AnberHub/downloads/AnberHub-0.3.0-ARM64.zip)** · [SHA-256](https://deokma.github.io/AnberHub/downloads/SHA256SUMS) · [Changelog](CHANGELOG.md)
+
+This independent preview targets muOS and KNULLI. The ARM64 build has been tested under QEMU. Physical RG40XX H verification is pending.
+
+Already installed? Open **Settings → Check for updates**, confirm version **0.3.0** with A and let AnberHub restart. For a fresh install, follow the [installation instructions](#install-the-preview-experimental).
 
 ### Testing 0.3.0
 
@@ -11,7 +15,7 @@ Build with `bash tools/build-muos.sh` and package with `python3 tools/package.py
 - muOS and KNULLI use the same ARM64 binary. A compatible SDL2, glibc 2.34 or later and the usual shell tools are required. The ROM manager requires Python 3 and a matching emulator and core. PortMaster must already be installed for its installer or queue.
 - Use LB/RB to change ROM tabs or switch search keyboards. Select switches between covers and list. A opens file details, then A launches. Y asks before removing a file. Browsing never migrates files automatically.
 - If a package download fails, reconnect, open Downloads and use Start to resume waiting items. Select a failed package and press A to retry it from the beginning. ROMs and personal game data require re-selection from the original source.
-- Run `python3 tests/check_rom_package.py`, `python3 tests/check_rom_arm64.py` and `python3 tests/check_release_upgrade.py HEAD build/test-0.3.0` after packaging. These tests use local files, simulated responses and QEMU. The [changelog](CHANGELOG.md) covers the test build.
+- Run `python3 tests/check_rom_package.py`, `python3 tests/check_rom_arm64.py` and `python3 tests/check_release_upgrade.py 70fee48 build/test-0.3.0` after packaging. The last check uses the 0.2.14 ZIP from commit `70fee48` to exercise the upgrade and rollback offline.
 
 ## Incremental source catalogs
 
@@ -28,7 +32,7 @@ AnberHub checks the release manifest in the background on launch. When a newer v
 - The new launcher no longer runs an automatic installer; calling the updater without a command is a no-op, preserving compatibility with the old launcher.
 - Existing installations with the exact known legacy updater are migrated by the verified manager, with the old script retained as `update.sh.before-prompt`. Customized updaters are not overwritten; install the full preview ZIP manually to obtain the new launcher/updater.
 - Manual update consent binds the version, SHA-256 and size. If the manifest changes during confirmation, it must be confirmed again. Existing ROMs, saves, sources, appearance and download history remain untouched. Rollback disables automatic offers; manual checking remains available. A previously staged identical release can be reselected after validation.
-- Local tests cover the declined offer, manifest changes, verified apply/restart and legacy migration. Catalog refresh and package downloads remain separate. The public manifest is unchanged until explicit publication.
+- Local tests cover the declined offer, manifest changes, verified apply/restart and legacy migration. Catalog refresh and package downloads remain separate.
 
 ## Library, downloads and setup (0.2.7 preview)
 

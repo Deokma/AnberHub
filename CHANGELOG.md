@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 - local test build
+## 0.3.0 - ARM64 preview
 
 ### Library and controls
 
