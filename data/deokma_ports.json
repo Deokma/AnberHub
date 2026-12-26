@@ -17,7 +17,7 @@
     "source": "Deokma",
     "title": "Sonic Adventure DX",
     "kind": "R12 UI-cache test preview",
-    "status": "Porting",
+    "status": "Ported",
     "compatible": "RG40XX H / muOS",
     "size": 2411578,
     "checksum": "d5e19f7d8a5851a871d21bc0791faaab4e8eeb67197fa84a75bc2ffcaf15fad1",
