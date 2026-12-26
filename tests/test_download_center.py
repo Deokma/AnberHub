@@ -21,6 +21,9 @@ int main(int argc,char** argv){
     fs::create_directory(dest);
     History h(dir);
     assert(h.records.empty()&&!h.active());
+    assert(retryable({"pm:demo.zip","Demo","port","error"}));
+    assert(!retryable({"pm:demo.zip","Demo","store","error"}));
+    assert(!retryable({"rom:nes","Demo","rom","interrupted"}));
     assert(!h.enqueue("https://example.test/demo.zip","bad","own"));
     assert(!h.enqueue("pm:demo.zip","bad","own"));
     assert(!h.enqueue("pm:../demo.zip","bad","port"));
@@ -69,6 +72,11 @@ int main(int argc,char** argv){
     assert(h.nextQueued()->id=="pm:0.zip");
     History reload(dir);assert(reload.nextQueued()->id=="pm:0.zip");
     auto history=dir/".download-history.tsv";write(dir/"unrelated","protected");
+    write(history,"damaged history");
+    History damaged(dir);
+    assert(!damaged.enqueue("pm:demo.zip","Demo","port",42));
+    assert(damaged.start("pm:demo.zip","Demo","port",42)&&damaged.finish("complete","ok"));
+    assert(readFile(history,100).value()=="damaged history");
     fs::remove(history);fs::create_symlink(dir/"unrelated",history);
     assert(!save(history,h.records)&&readFile(dir/"unrelated",100).value()=="protected");
     assert(!readFile(history,100));

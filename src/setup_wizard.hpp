@@ -181,7 +181,7 @@ inline Evidence detect(const fs::path& appDir,const fs::path& portsDir,
     std::vector<fs::path> portCandidates;
     if(!portsDir.empty())portCandidates.push_back(portsDir);
     if(detail::lower(e.app.parent_path().filename().string())=="ports")portCandidates.push_back(e.app.parent_path());
-    for(const auto& p:{fs::path("/mnt/mmc/ports"),fs::path("/mnt/sdcard/ports")})portCandidates.push_back(p);
+    for(const auto& p:{fs::path("/mnt/mmc/ports"),fs::path("/mnt/sdcard/ports"),fs::path("/userdata/roms/ports")})portCandidates.push_back(p);
     for(const auto& p:portCandidates){
         auto abs=detail::safeAbsolute(p);
         if(abs&&detail::directory(*abs)){e.ports=*abs;e.portsDetected=true;e.sd=abs->parent_path();break;}
@@ -213,8 +213,8 @@ inline Evidence detect(const fs::path& appDir,const fs::path& portsDir,
     return e;
 }
 inline Evidence detect(const fs::path& appDir,const fs::path& portsDir){
-    return detect(appDir,portsDir,{detail::homePath("~/roms"),detail::homePath("~/ROMS"),
-        "/roms","/mnt/mmc/roms","/mnt/mmc/ROMS","/mnt/sdcard/roms","/mnt/sdcard/ROMS","/userdata/roms"});
+    return detect(appDir,portsDir,{"/mnt/mmc/ROMS","/mnt/mmc/roms","/mnt/sdcard/ROMS","/mnt/sdcard/roms",
+        "/roms",detail::homePath("~/roms"),detail::homePath("~/ROMS"),"/userdata/roms"});
 }
 
 struct State {

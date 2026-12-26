@@ -7,11 +7,19 @@ action="${1:-}"
 # Legacy launchers invoke this with no arguments. Never install silently.
 [ -n "$action" ] || exit 0
 shift
-valid_version(){ printf '%s\n' "$1" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'; }
+valid_version(){
+  case "$1" in *[!0-9.]*) return 1;; esac
+  printf '%s\n' "$1" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'
+}
 [ -f "$ROOT/current" ] && [ ! -L "$ROOT/current" ] && [ -d "$ROOT/versions" ] && [ ! -L "$ROOT/versions" ] || exit 2
 current=$(cat "$ROOT/current"); valid_version "$current" || exit 2
 manifest="" archive="" plain_tar="" stage="" lock="" pointer=""
+next_current="" next_previous="" saved_previous=""
 cleanup(){
+  set +e
+  for tmp in "$next_current" "$next_previous" "$saved_previous"; do
+    [ -z "$tmp" ] || rm -f -- "$tmp"
+  done
   [ -z "$manifest" ] || rm -f -- "$manifest"
   [ -z "$archive" ] || rm -f -- "$archive"
   [ -z "$plain_tar" ] || rm -f -- "$plain_tar"
@@ -30,20 +38,47 @@ lock_update(){
   # Re-read after locking; do not overwrite a concurrent version change.
   [ "$(cat "$ROOT/current")" = "$current" ] || exit 3
 }
-write_pointer(){
-  [ ! -L "$ROOT/$1" ] || exit 3
-  pointer=$(mktemp "$ROOT/.pointer.XXXXXX")
-  printf '%s\n' "$2" > "$pointer"
-  mv -f -- "$pointer" "$ROOT/$1"
-  pointer=""
+switch_version(){
+  # Reserve all space before changing either pointer, even on a nearly full SD.
+  [ -f "$ROOT/current" ] && [ ! -L "$ROOT/current" ] && [ "$(cat "$ROOT/current")" = "$current" ] || exit 3
+  [ ! -L "$ROOT/previous" ] || exit 3
+  if [ -e "$ROOT/previous" ]; then
+    [ -f "$ROOT/previous" ] && valid_version "$(cat "$ROOT/previous")" || exit 3
+    saved_previous=$(mktemp "$ROOT/.pointer.XXXXXX")
+    cat "$ROOT/previous" > "$saved_previous"
+  fi
+  next_current=$(mktemp "$ROOT/.pointer.XXXXXX")
+  next_previous=$(mktemp "$ROOT/.pointer.XXXXXX")
+  printf '%s\n' "$1" > "$next_current"
+  printf '%s\n' "$current" > "$next_previous"
+  trap '' HUP INT TERM
+  mv -f -- "$next_previous" "$ROOT/previous"
+  next_previous=""
+  if ! mv -f -- "$next_current" "$ROOT/current"; then
+    if [ -n "$saved_previous" ]; then
+      mv -f -- "$saved_previous" "$ROOT/previous"
+      saved_previous=""
+    else
+      rm -f -- "$ROOT/previous"
+    fi
+    exit 3
+  fi
+  next_current=""
 }
 if [ "$action" = --rollback ]; then
   [ "$#" -eq 0 ] || exit 2
   lock_update
   [ -f "$ROOT/previous" ] && [ ! -L "$ROOT/previous" ] || exit 3
   prev=$(cat "$ROOT/previous")
-  valid_version "$prev" && [ -f "$ROOT/versions/$prev/.anberhub-owned" ] && [ ! -L "$ROOT/versions/$prev" ] || exit 3
+  valid_version "$prev" && [ "$prev" != "$current" ] || exit 3
+  prior="$ROOT/versions/$prev"
+  [ -d "$prior" ] && [ ! -L "$prior" ] || exit 3
+  for file in .anberhub-owned anberhub manage.sh catalog.tsv; do
+    [ -f "$prior/$file" ] && [ ! -L "$prior/$file" ] && [ -s "$prior/$file" ] || exit 3
+  done
+  [ "$(cat "$prior/.anberhub-owned")" = "$prev" ] || exit 3
   [ ! -L "$ROOT/auto-update.disabled" ] || exit 3
+  [ ! -e "$ROOT/auto-update.disabled" ] || [ -f "$ROOT/auto-update.disabled" ] || exit 3
   # Restore an exact prior confirmation updater when its old manager requires
   # it. Never restore the pre-confirmation updater: its no-arg invocation
   # would silently install. Only the known prompt versions are accepted.
@@ -56,17 +91,19 @@ if [ "$action" = --rollback ]; then
       5f0f09b89057d017f6093de7a92904d5e07c4f8ae850d1136cb6401a8e3cfae3) restore="$ROOT/update.sh.before-network-hotfix";;
       f7eada3a5858951d85b860965a7343ef3d23fa38c9f635dd023e373d8c2f2028) restore="$ROOT/update.sh.before-tar-release";;
       2f948ba2382473eccb59ec55985e7d6b650c3742c2e6cd7b22939336a5bfe69d) restore="$ROOT/update.sh.before-tar-hotfix";;
+      9714c255d54097313c118125142df3341dc9592ef9fbf01046b7ec2d94e3aec6) restore="$ROOT/update.sh.before-030";;
     esac
     if [ -n "$restore" ] && [ "$(sha256sum "$ROOT/update.sh" | cut -d' ' -f1)" != "$needs" ]; then
       [ -f "$restore" ] && [ ! -L "$restore" ] && [ "$(sha256sum "$restore" | cut -d' ' -f1)" = "$needs" ] || exit 3
       pointer=$(mktemp "$ROOT/.rollback-updater.XXXXXX")
       cat "$restore" > "$pointer"; chmod 755 "$pointer"
-      mv -f -- "$pointer" "$ROOT/update.sh"; pointer=""
     fi
   fi
-  : > "$ROOT/auto-update.disabled"
-  write_pointer previous "$current"
-  write_pointer current "$prev"
+  switch_version "$prev"
+  if [ -n "$pointer" ]; then
+    mv -f -- "$pointer" "$ROOT/update.sh"; pointer=""
+  fi
+  : >> "$ROOT/auto-update.disabled"
   printf 'Rolled back to %s; automatic update offers disabled\n' "$prev"
   exit 0
 fi
@@ -139,8 +176,7 @@ else
   [ ! -e "$target" ] && [ ! -L "$target" ] || exit 3
   mv "$stage" "$target"; stage=""
 fi
-write_pointer previous "$current"
-write_pointer current "$version"
+switch_version "$version"
 if [ -f "$ROOT/auto-update.disabled" ] && [ ! -L "$ROOT/auto-update.disabled" ]; then rm -f -- "$ROOT/auto-update.disabled" || true; fi
 for path in "$ROOT"/versions/*; do
   [ -d "$path" ] && [ ! -L "$path" ] || continue

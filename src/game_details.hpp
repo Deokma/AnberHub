@@ -189,8 +189,11 @@ inline void render(const Card& c,Panel panel,Cover cover,Text text,Paragraph par
     panel(268,80,356,246,false);
     panel(16,338,608,64,true);
 
-    panel(27,91,218,156,true);
-    cover(31,95,210,148);  // caller preserves portrait/landscape aspect ratio
+    if(c.source=="OldBits"){
+        panel(79,87,114,160,true);cover(83,91,106,152);
+    }else{
+        panel(27,91,218,156,true);cover(31,95,210,148);
+    }
     text(28,258,216,1,Role::Muted,"Source");
     text(28,277,216,2,Role::Ink,c.source);
     text(28,302,216,1,Role::Muted,c.infoHost.empty()?"No project page listed":c.infoHost);

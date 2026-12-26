@@ -106,6 +106,7 @@ cp "$FIXTURES/$(basename "$url")" "$out"
         script=app/"update.sh";shutil.copyfile(ROOT/"device/update.sh",script)
         for v in ("0.0.1","0.1.0"):
             d=versions/v;d.mkdir();(d/".anberhub-owned").write_text(v+"\n");(d/"anberhub").write_text("old")
+            (d/"manage.sh").write_text("#!/bin/sh\n");(d/"catalog.tsv").write_text("ANBERHUB\t1\n")
         unknown=versions/"0.0.2";unknown.mkdir();(unknown/"user-note").write_text("untouched")
         (app/"current").write_text("0.1.0\n");(app/"catalog.tsv").write_text("personal cache")
         archive=self.assets/"anberhub-0.1.1.tar.gz"

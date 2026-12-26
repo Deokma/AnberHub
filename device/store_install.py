@@ -300,29 +300,13 @@ def custom_download(app,ports,recipe,status,url):
     with tempfile.TemporaryDirectory(prefix='.source-',dir=cache) as td:
         folder=Path(td);archive=folder/'source.zip';out=folder/'files';out.mkdir()
         status.write('downloading','Downloading your archive')
-        deadline=time.monotonic()+7200
         opener=urllib.request.build_opener(HttpsRedirect())
-        with opener.open(urllib.request.Request(url,headers={'User-Agent':'AnberHub'}),timeout=30) as src,archive.open('xb') as dst:
+        with opener.open(urllib.request.Request(url,headers={'User-Agent':'AnberHub'}),timeout=30) as src:
             try:parsed=urllib.parse.urlsplit(src.geturl());port=parsed.port
             except ValueError:raise ValueError('Invalid HTTPS address')
             if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:raise ValueError('Insecure response refused')
             if port not in (None,443):raise ValueError('HTTPS port 443 required')
-            length=src.headers.get('Content-Length');size=int(length) if length and length.isdecimal() else 0
-            free=shutil.disk_usage(folder).free;limit=min(MAX_CUSTOM_ARCHIVE,max(0,free-16*1024*1024))
-            if size>limit:raise ValueError('Archive is too large for SD card')
-            done=0;last=0
-            read=getattr(src,'read1',src.read)
-            while True:
-                if time.monotonic()>deadline:raise ValueError('Download time limit exceeded')
-                chunk=read(1024*1024)
-                if time.monotonic()>deadline:raise ValueError('Download time limit exceeded')
-                if not chunk:break
-                done+=len(chunk)
-                if done>limit:raise ValueError('Archive is too large for SD card')
-                dst.write(chunk)
-                if done-last>=1024*1024:
-                    status.write('downloading',f'Downloading ZIP {done*100//size}%' if size else f'Downloaded {done//1024**2} MB');last=done
-            if size and done!=size:raise ValueError('Incomplete download')
+            stream_source(src,archive,status)
         with archive.open('rb') as f:magic=f.read(8)
         if not magic.startswith(b'PK'):raise ValueError('Downloaded file is not ZIP')
         status.write('checking','Checking and unpacking ZIP');extract_custom(archive,out)
@@ -332,21 +316,32 @@ def custom_download(app,ports,recipe,status,url):
         install_assets(valid[0],ports,recipe,status)
 
 def stream_source(response,archive,status):
-    length=response.getheader('Content-Length');size=int(length) if length and length.isdecimal() else 0
+    # All callers stage in private temporary directories. Do not pass a
+    # partial HTTP response to the installer, even for an uncompressed ROM.
+    header=response.getheader if hasattr(response,'getheader') else response.headers.get
+    length=header('Content-Length')
+    if (getattr(response,'status',200)!=200 or header('Content-Range') is not None
+            or (length is not None and not re.fullmatch(r'[0-9]{1,20}',length.strip()))):
+        raise ValueError('Invalid HTTP response from source')
+    size=int(length) if length is not None else None
     limit=min(MAX_CUSTOM_ARCHIVE,max(0,shutil.disk_usage(archive.parent).free-16*1024*1024))
-    if size>limit:raise ValueError('Archive is too large for SD card')
+    if size is not None and size>limit:raise ValueError('Archive is too large for SD card')
     done=0;last=0;deadline=time.monotonic()+7200
+    read=getattr(response,'read1',response.read)
     with archive.open('xb') as dst:
         while True:
             if time.monotonic()>deadline:raise ValueError('Download time limit exceeded')
-            chunk=response.read(1024*1024)
+            chunk=read(1024*1024)
+            if time.monotonic()>deadline:raise ValueError('Download time limit exceeded')
             if not chunk:break
             done+=len(chunk)
+            if size is not None and done>size:raise ValueError('Incomplete download')
             if done>limit:raise ValueError('Archive is too large for SD card')
             dst.write(chunk)
             if done-last>=1024*1024:
                 status.write('downloading',f'Downloading archive {done*100//size}%' if size else f'Downloaded {done//1024**2} MB');last=done
-    if not done or (size and done!=size):raise ValueError('Incomplete download')
+    if not done or (size is not None and done!=size):raise ValueError('Incomplete download')
+
 
 def provider_download(app,ports,recipe,status,spec):
     match=re.fullmatch(r'parser:([a-z0-9][a-z0-9_-]{0,39})\|(.{1,512})',spec)
@@ -403,6 +398,12 @@ def import_source_config(app,status,source):
     status.write('complete',f'Imported {len(new)} source configs. Open My sources.')
 
 SAFE_ERROR_REASONS=frozenset({
+    'Emulator not found',
+    'Emulator core not found',
+    'Emulator failed to start',
+    'Emulator exited with an error',
+    'Invalid launch configuration',
+    'ROM file not found',
     'Invalid systems registry',
     'Ambiguous ROM folder',
     'ROM copy verification failed',
@@ -571,6 +572,9 @@ SAFE_ERROR_REASONS=frozenset({
 })
 
 def safe_error_reason(exc):
+    if isinstance(exc,urllib.error.URLError):exc=exc.reason
+    if isinstance(exc,(ConnectionResetError,http.client.IncompleteRead,http.client.RemoteDisconnected)):
+        return 'Download interrupted. Please retry'
     if isinstance(exc,TimeoutError):return 'Source connection timed out'
     if isinstance(exc, (ssl.SSLError, http.client.HTTPException)):return providers.catalog_error_reason(exc)
     # Never surface arbitrary exception strings: archive paths, links, cookies,
@@ -587,8 +591,8 @@ def main(argv):
         argv=[provider,app,app,rid,value]
     if len(argv) not in (4,5):return 2
     provider,app,ports,rid=argv[:4];
-    rom_actions=('rom','rom-list','rom-list-refresh','rom-config','rom-delete','catalog','catalog-refresh','catalog-load-more','catalog-get')
-    if (provider in ('custom','parser','config','rom','rom-config','rom-delete','catalog','catalog-refresh','catalog-load-more','catalog-get'))!=(len(argv)==5):return 2
+    rom_actions=('rom','rom-list','rom-list-refresh','rom-config','rom-delete','rom-launch','catalog','catalog-refresh','catalog-load-more','catalog-get')
+    if (provider in ('custom','parser','config','rom','rom-config','rom-delete','rom-launch','catalog','catalog-refresh','catalog-load-more','catalog-get'))!=(len(argv)==5):return 2
     # ROM operations do not require a Ports directory to exist.
     app=Path(app).absolute() if provider in rom_actions else Path(app).resolve()
     ports=Path(ports).resolve();status=Status(app/'.store-status')

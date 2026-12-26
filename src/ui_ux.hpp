@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -62,6 +64,45 @@ inline std::string searchFold(std::string value){
     }
     return value;
 }
+// Keep visible positions independent of the number of bytes in each glyph.
+inline const std::vector<std::string>& searchKeyboard(bool russian){
+    static const auto build=[](const std::string& alphabet){
+        std::vector<std::string> keys;
+        for(size_t i=0;i<alphabet.size();){
+            size_t bytes=static_cast<unsigned char>(alphabet[i])<128?1:2;
+            keys.push_back(alphabet.substr(i,bytes));
+            i+=bytes;
+        }
+        return keys;
+    };
+    static const auto latin=build("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_./&!");
+    static const auto cyrillic=build(u8"АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ0123456789 -_./&!");
+    return russian?cyrillic:latin;
+}
+inline void editSearch(int action,bool& russian,int& cursor,std::string& text){
+    if(action==2||action==3){russian=!russian;cursor=0;return;}
+    const auto& keys=searchKeyboard(russian);
+    cursor=moveKey(cursor,action==11?4:action,int(keys.size()),columns);
+    if(action==5)appendSearch(text,keys[cursor]);
+    if(action==8)eraseSearch(text);
+}
+
+// Only directional navigation repeats. A held confirm must never accept a modal.
+class DirectionRepeat {
+    int direction_=-1;
+    std::uint32_t since_=0,delay_=0;
+public:
+    void press(int action,std::uint32_t now){
+        direction_=(action==0||action==1||action==4||action==9)?action:-1;
+        since_=now;delay_=360;
+    }
+    void reset(){direction_=-1;}
+    int poll(std::uint32_t now){
+        if(direction_<0||now-since_<delay_)return -1;
+        since_=now;delay_=105;
+        return direction_;
+    }
+};
 inline std::string count(std::size_t n,std::string_view singular,std::string_view plural){
     return std::to_string(n)+" "+std::string(n==1?singular:plural);
 }

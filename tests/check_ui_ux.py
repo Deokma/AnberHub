@@ -18,6 +18,23 @@ int main(){
  assert(searchFold(u8"\u0451\u0436")==u8"\u0401\u0416");
  std::string entered;appendSearch(entered,low);assert(entered==low);eraseSearch(entered);assert(entered==low.substr(0,low.size()-2));
  entered.assign(63,'x');appendSearch(entered,low);assert(entered.size()==63);
+ bool ru=false;int cursor=0;std::string enteredByPad;
+ editSearch(2,ru,cursor,enteredByPad);
+ assert(ru&&searchKeyboard(ru).size()==50);
+ editSearch(5,ru,cursor,enteredByPad);
+ assert(enteredByPad==u8"\u0410");
+ editSearch(8,ru,cursor,enteredByPad);assert(enteredByPad.empty());
+ editSearch(3,ru,cursor,enteredByPad);editSearch(5,ru,cursor,enteredByPad);
+ assert(!ru&&enteredByPad=="A");
+ for(bool language:{true,false}){
+     const auto& layout=searchKeyboard(language);std::string typed;
+     for(auto& k:layout){typed.clear();appendSearch(typed,k);assert(typed==k);}
+ }
+ DirectionRepeat repeat;
+ repeat.press(1,0xfffffff0u);assert(repeat.poll(1)==-1&&repeat.poll(344)==1);
+ assert(repeat.poll(448)==-1&&repeat.poll(449)==1);
+ repeat.press(5,600);assert(repeat.poll(2000)==-1);
+ repeat.press(9,2200);repeat.reset();assert(repeat.poll(4000)==-1);
  assert(rom_ui::filename_label(low+".nes")==low+".nes");
  assert(rom_ui::filename_label("\x01") == "\\x01");
 

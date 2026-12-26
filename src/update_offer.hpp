@@ -73,7 +73,15 @@ class Probe {
         }
     }
 public:
-    ~Probe(){if(pid_>0){kill(-pid_,SIGTERM);while(waitpid(pid_,nullptr,0)<0&&errno==EINTR){}}if(fd_>=0)close(fd_);}
+    void stop(){
+        if(pid_>0){
+            kill(-pid_,SIGTERM);
+            while(waitpid(pid_,nullptr,0)<0&&errno==EINTR){}
+            pid_=0;
+        }
+        if(fd_>=0){close(fd_);fd_=-1;}
+    }
+    ~Probe(){stop();}
     bool running()const{return pid_>0;}
     bool begin(const fs::path& manager,const fs::path& root,bool manual){
         if(pid_>0||!regular(manager)||!regular(root/"update.sh")||current(root).empty())return false;

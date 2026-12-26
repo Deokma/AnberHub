@@ -32,6 +32,16 @@ int main(int argc,char** argv){
         auto text=[](const char* value){SDL_Event ev{};ev.type=SDL_TEXTINPUT;std::strcpy(ev.text.text,value);return SDL_PushEvent(&ev)==1;};
         auto quit=[](){SDL_Event ev{};ev.type=SDL_QUIT;SDL_PushEvent(&ev);};
         const int A=SDL_CONTROLLER_BUTTON_A,B=SDL_CONTROLLER_BUTTON_B,Y=SDL_CONTROLLER_BUTTON_Y,D=SDL_CONTROLLER_BUTTON_DPAD_DOWN,U=SDL_CONTROLLER_BUTTON_DPAD_UP,S=SDL_CONTROLLER_BUTTON_START,X=SDL_CONTROLLER_BUTTON_X,R=SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,L=SDL_CONTROLLER_BUTTON_LEFTSHOULDER,RIGHT=SDL_CONTROLLER_BUTTON_DPAD_RIGHT,V=SDL_CONTROLLER_BUTTON_BACK;
+        if(std::getenv("ROM_TEST_LAUNCH")){
+            if(count("rom-launch|nes|Different.nes")){
+                ok=wait("rom-list|nes|",2);
+                quit();
+            }else{
+                ok=wait("rom-list|all|",1)&&key(A)&&wait("rom-list|nes|",1)&&key(A)&&key(A);
+                if(!ok)quit();
+            }
+            return;
+        }
         ok=wait("rom-list|all|",1)&&key(A)&&wait("rom-list|nes|",1)&&key(S)&&wait("rom-list|nes|",2)&&key(V);
         // Installed tab contains only local files; the first matching result opens info.
         ok=ok&&key(X)&&text("Demo")&&key(S);pause(100);
@@ -83,6 +93,8 @@ if cmd in ('rom-list','rom-list-refresh','catalog','catalog-refresh','catalog-lo
         else:rows.append('catalog-state\tcatalog-demo\t3\t1')
     elif system=='gba':rows.append('path\tgba\t'+str(app/'roms/gba')+'\t1')
     (app/'.rom-list.tsv').write_text('\n'.join(rows)+'\n')
+elif cmd=='rom-launch':
+    assert arg=='Different.nes'
 elif cmd=='rom-delete':
     assert arg=='Demo.nes';(app/'deleted.fixture').touch()
 elif cmd=='rom':
@@ -108,6 +120,12 @@ with tempfile.TemporaryDirectory(prefix='anberhub-rom-ui-') as tmp:
     subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--windowed'],check=True,timeout=45,env=env)
     assert (app/'deleted.fixture').exists() and (app/'installed.fixture').exists() and (app/'imported.fixture').exists() and (app/'imported-gba.fixture').exists()
     print((app/'operations.log').read_text())
+    (app/'deleted.fixture').unlink()
+    launchlog=app/'launch.log'
+    subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--windowed'],
+                   env={**env,'ROM_FIXTURE_LOG':str(launchlog),'ROM_TEST_LAUNCH':'1'},check=True,timeout=25)
+    assert launchlog.read_text().splitlines()==[
+        'rom-list|all|','rom-list|nes|','rom-launch|nes|Different.nes','rom-list|nes|']
     # Screenshot real UI, static synthetic snapshot. Screenshot flag suppresses network.
     registry=json.loads((root/'device/systems.json').read_text(encoding='utf-8'))['systems']
     rows=['ANBERHUB-ROMS\t1']+['system\t'+item['id']+'\t'+item['name']+'\t'+item.get('emulator_hint','') for item in registry]
@@ -142,8 +160,10 @@ with tempfile.TemporaryDirectory(prefix='anberhub-rom-ui-') as tmp:
     selected=out/'rom-selected-cyrillic.bmp'
     subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',selected,'--screenshot-delay','1000','--selected-id','nes'],check=True,timeout=10,env={**env,'ROM_SCREENSHOT_SELECT':'3'})
     assert selected.read_bytes()[:2]==b'BM' and selected.stat().st_size>500_000
-    for actions,name in [('R','rom-browse.bmp'),('RR','rom-sources.bmp'),('RA','rom-catalog.bmp'),('X','rom-search.bmp'),('V','rom-cover-list.bmp')]:
+    for actions,name in [('R','rom-browse.bmp'),('RR','rom-sources.bmp'),('RA','rom-catalog.bmp'),('X','rom-search.bmp'),('V','rom-cover-list.bmp'),('A','rom-info.bmp'),('XLA','rom-search-ru.bmp'),('RRDA','rom-to-browse.bmp')]:
         selected=out/name
         subprocess.run([exe,'--source','ROMs','--catalog',catalog,'--manager',manager,'--screenshot',selected,'--screenshot-delay','1000','--selected-id','nes'],check=True,timeout=10,env={**env,'ROM_SCREENSHOT_ACTIONS':actions})
         assert selected.read_bytes()[:2]==b'BM' and selected.stat().st_size>500_000
+    assert (out/'rom-to-browse.bmp').read_bytes()==(out/'rom-browse.bmp').read_bytes()
+    assert (out/'rom-search-ru.bmp').read_bytes()!=(out/'rom-search.bmp').read_bytes()
 print('SDL ROMs local stub: selected list, delete cancel/confirm, install cancel/confirm, source import, automatic re-list: PASS')

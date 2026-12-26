@@ -64,10 +64,14 @@ inline void background(SDL_Renderer* r,Uint32 now=0) {
     // Four low-cost, independent flowing light bands, time based (not frame based).
     if(animated&&themeIndex!=3)for(int band=0;band<4;band++){
         float phase=float(now%24000)/24000.0f*6.283185f+band*1.35f;
+        SDL_Point points[33];
+        for(int n=0;n<33;n++){
+            int x=n*20;
+            float wave=std::sin(x*.005f+phase)*38;
+            points[n]={x,95+band*92+int(wave)-x/5};
+        }
         for(int d=0;d<7;d++){
-            SDL_Point points[33];
-            for(int n=0;n<33;n++){int x=n*20;float wave=std::sin(x*.005f+phase)*38;
-                points[n]={x,95+band*92+int(wave)-x/5+d*2};}
+            if(d)for(auto& point:points)point.y+=2;
             SDL_SetRenderDrawColor(r,palette().wave.r,palette().wave.g,palette().wave.b,Uint8(15+(6-d)*2));
             SDL_RenderDrawLines(r,points,33);
         }

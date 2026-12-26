@@ -69,28 +69,18 @@ def catalog_item_token(config,system,item):
     return hashlib.sha256((providers._catalog_fingerprint(config)+'\0'+system+'\0'+item['url']+'\0'+item['title']).encode()).hexdigest()
 
 
-def catalog_downloadable(config,system,item):
-    # Allow catalog shortcut for sources that declare a resolve chain via archive_patterns
-    # but don't rely on inline script extraction.
-    if config.get('archive_patterns'):
-        return bool(not config.get('inline_patterns') and not accepts_url(item['url'],system))
-    return bool(config.get('required_license') and not config.get('ajax_steps')
-                and not config.get('inline_patterns') and not accepts_url(item['url'],system))
-
+def catalog_downloadable(config, system, item):
+    catalog = config.get('catalog', {})
+    if catalog.get('direct_download') is True:
+        return not accepts_url(item['url'], system)
+    return bool(config.get('required_license')
+                and not config.get('ajax_steps')
+                and not config.get('inline_patterns')
+                and not accepts_url(item['url'], system))
 
 def write_list(app,system_id,status,refresh=False,source_id=None,load_more=False):
     status.write('checking','Loading catalog...' if source_id is not None else 'Reading ROM platforms')
-    
-    # Check and migrate legacy ROMs if needed
-    if system_id != 'all':
-        try:
-            migrated = rom_install.migrate_legacy_roms(app, system_id, status)
-            if migrated:
-                status.write('checking', f'Migrated {len(migrated)} ROM(s) to new location')
-        except (ValueError, OSError):
-            # Migration failed, but continue anyway
-            pass
-    
+    # Browsing the library must never relocate user files.
     registry=systems.load_systems(app)
     if system_id!='all' and system_id not in registry:
         raise ValueError('Unknown system')

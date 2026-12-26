@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 '''Offline check of the actual three-file update archive and embedded ROM CLI.'''
 import argparse
+import sys
 import json
 import os
 import subprocess
@@ -9,8 +10,10 @@ import tempfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
+from package import VERSION
 parser=argparse.ArgumentParser()
-parser.add_argument('--archive',type=Path,default=ROOT/'build/local-release-0.2.2/anberhub-0.2.2.tar.gz')
+parser.add_argument('--archive',type=Path,default=ROOT/f'build/test-{VERSION}/anberhub-{VERSION}.tar.gz')
 args=parser.parse_args()
 
 with tempfile.TemporaryDirectory(prefix='anberhub-rom-package-') as name:

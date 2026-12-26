@@ -108,88 +108,59 @@ inline artwork::Image local(const fs::path& app,const fs::path& muos,const Reque
     return {};
 }
 class Gallery {
-    struct Result {std::string key;artwork::Image image;};
-    struct Tile {std::unique_ptr<artwork::Texture> texture;Uint32 touched;};
+    struct Tile {std::unique_ptr<artwork::Texture> texture;Uint32 touched,attempted;};
     fs::path app_,muos_,dir_;bool network_;
-    std::atomic<bool> stop_{false};std::mutex mutex_;std::condition_variable changed_;
-    std::optional<Request> request_;std::optional<Result> result_;std::thread thread_;
-    std::map<std::string,Tile> tiles_;std::string pending_;std::vector<Request> wanted_;Uint32 since_=0;
-    int fetchAttempt(const std::string& url,const fs::path& file,bool ipv4){
-        // Fixed public thumbnail service only, never provider-supplied URLs,
-        // cookies, AJAX steps, redirects, or ROM data.
-        std::vector<std::string> args={"curl","--disable","--fail","--silent","--proto","=https",
-            "--connect-timeout","4","--max-time","8","--max-filesize",std::to_string(artwork::MaxFile),
-            "-o",file.string(),url};
-        if(ipv4)args.insert(args.begin()+2,"-4");
-        std::vector<char*> argv;for(auto& x:args)argv.push_back(x.data());argv.push_back(nullptr);
-        pid_t pid;if(posix_spawnp(&pid,"curl",nullptr,nullptr,argv.data(),environ)!=0)return -1;
-        int status=0;
-        for(;;){
-            auto r=waitpid(pid,&status,WNOHANG);
-            if(r==pid)return WIFEXITED(status)?WEXITSTATUS(status):-1;
-            if(r<0&&errno!=EINTR)return -1;
-            if(stop_){kill(pid,SIGTERM);while(waitpid(pid,&status,0)<0&&errno==EINTR){}return -1;}
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        }
-    }
-    bool fetch(const std::string& url,const fs::path& file){
-        // muOS networks with broken IPv6/DNS can time out before fetching art.
-        // Prefer IPv4; only retry address/connect/timeouts without forcing IPv4.
-        const int rc=fetchAttempt(url,file,true);
-        if(rc==0)return true;
-        return !stop_&&(rc==6||rc==7||rc==28)&&fetchAttempt(url,file,false)==0;
-    }
-    artwork::Image load(const Request& req){
+    artwork::DiskBudget budget_;
+    std::map<std::string,Tile> tiles_;
+    artwork::Image load(const Request& req,const std::atomic<bool>& stop){
         auto im=local(app_,muos_,req);if(im.w)return im;
         if(req.key().empty())return {};
         const auto target=dir_/cacheKey(req);
-        im=readImage(dir_,target);if(im.w||!network_||stop_)return im;
+        im=readImage(dir_,target);if(im.w||!network_||stop)return im;
         auto candidates=urls(req);if(candidates.empty())return {};
         std::error_code ec;fs::create_directories(dir_,ec);
         if(ec||fs::is_symlink(dir_,ec)||!fs::is_directory(dir_,ec))return {};
-        auto tmp=(dir_/".fetch.XXXXXX").string();std::vector<char> p(tmp.begin(),tmp.end());p.push_back(0);
-        int fd=mkstemp(p.data());if(fd<0)return {};close(fd);fs::path scratch(p.data());
-        for(const auto& url:candidates){if(stop_)break;if(fetch(url,scratch)){im=artwork::decode(scratch);if(im.w)break;}}
-        if(im.w){
-            uintmax_t total=0;size_t count=0;
-            for(fs::directory_iterator it(dir_,ec),end;!ec&&it!=end;it.increment(ec)){
-                if(it->path().extension()==".cover"&&it->is_regular_file(ec)&&!it->is_symlink(ec)){total+=it->file_size(ec);++count;}
+        artwork::Scratch tmp(dir_);if(tmp.path().empty())return {};
+        const fs::path scratch=tmp.path();
+        for(const auto& url:candidates){
+            if(stop)break;
+            if(artwork::downloadPublicImage(url,scratch,stop)&&!stop){
+                im=artwork::decode(scratch);
+                if(im.w)break;
             }
-            if(!ec&&total+fs::file_size(scratch,ec)<=64*1024*1024&&count<512&&!ec)fs::rename(scratch,target,ec);
         }
-        fs::remove(scratch,ec);return im;
+        if(im.w&&!stop)budget_.commit(scratch,target);
+        return im;
     }
-    void run(){
-        while(!stop_){
-            Request req;
-            {std::unique_lock<std::mutex> l(mutex_);changed_.wait(l,[&]{return stop_||request_.has_value();});if(stop_)break;req=std::move(*request_);request_.reset();}
-            artwork::Image im;try{im=load(req);}catch(...){}
-            std::lock_guard<std::mutex> l(mutex_);result_=Result{req.key(),std::move(im)};
-        }
-    }
+    artwork::BatchLoader<Request> jobs_;
 public:
     explicit Gallery(fs::path app,bool network=true,fs::path muos="/run/muos/storage/info/catalogue"):
-        app_(std::move(app)),muos_(std::move(muos)),dir_(app_/"rom-artwork-cache"),network_(network),thread_([this]{run();}){}
-    ~Gallery(){stop_=true;changed_.notify_all();thread_.join();}
+        app_(std::move(app)),muos_(std::move(muos)),dir_(app_/"rom-artwork-cache"),network_(network),
+        jobs_([this](const Request& req,const std::atomic<bool>& stop){return load(req,stop);}){}
     void update(SDL_Renderer* r,const std::vector<Request>& wanted,Uint32 now){
-        if(wanted!=wanted_){wanted_=wanted;since_=now;}
-        if(!pending_.empty()){
-            std::optional<Result> result;
-            {std::lock_guard<std::mutex> l(mutex_);if(result_)result=std::move(result_);result_.reset();}
-            if(result){
-                auto t=std::make_unique<artwork::Texture>();
-                if(result->image.w)t->set(r,result->image,now);
-                tiles_[result->key]={std::move(t),now};pending_.clear();
-                if(tiles_.size()>12){
-                    auto it=std::min_element(tiles_.begin(),tiles_.end(),[](const auto&a,const auto&b){return a.second.touched<b.second.touched;});tiles_.erase(it);
-                }
+        std::vector<std::pair<std::string,Request>> missing;
+        std::set<std::string> protect;
+        for(const auto& req:wanted){
+            const auto key=req.key();
+            if(key.empty()||protect.size()>=artwork::BatchLoader<Request>::BatchLimit||!protect.insert(key).second)continue;
+            if(auto it=tiles_.find(key);it!=tiles_.end()){
+                auto& tile=it->second;
+                tile.touched=now;
+                if(tile.texture->ready()||Uint32(now-tile.attempted)<60000)continue;
+                tiles_.erase(it);
             }
+            if(auto im=jobs_.take(key)){
+                auto t=std::make_unique<artwork::Texture>();if(im->w)t->set(r,*im,now);
+                tiles_[key]={std::move(t),now,now};
+            }else missing.emplace_back(key,req);
         }
-        for(const auto& req:wanted_)if(auto it=tiles_.find(req.key());it!=tiles_.end())it->second.touched=now;
-        if(!pending_.empty()||now-since_<120)return;
-        for(const auto& req:wanted_)if(!req.key().empty()&&!tiles_.count(req.key())){
-            std::lock_guard<std::mutex> l(mutex_);pending_=req.key();request_=req;changed_.notify_one();break;
+        while(tiles_.size()>24){
+            auto victim=tiles_.end();
+            for(auto it=tiles_.begin();it!=tiles_.end();++it)
+                if(!protect.count(it->first)&&(victim==tiles_.end()||Uint32(now-it->second.touched)>Uint32(now-victim->second.touched)))victim=it;
+            if(victim==tiles_.end())break;tiles_.erase(victim);
         }
+        jobs_.request(missing);
     }
     bool draw(SDL_Renderer* r,const Request& req,int x,int y,int w,int h,Uint32 now,bool still){
         auto it=tiles_.find(req.key());if(it==tiles_.end()||!it->second.texture->ready())return false;

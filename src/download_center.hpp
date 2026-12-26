@@ -88,6 +88,11 @@ inline bool validQueueId(const std::string& id){
 inline bool validQueue(const std::string& id,const std::string& kind){
     return validQueueId(id)&&((kind=="port"&&id.rfind("pm:",0)==0)||(kind=="own"&&id.rfind("deokma:",0)==0));
 }
+// Only package downloads can be repeated from history. A store or ROM request
+// must be authorized again at its original source, even if its ID matches a port.
+inline bool retryable(const Record& r){
+    return (r.state=="error"||r.state=="cancelled"||r.state=="interrupted")&&validQueue(r.id,r.kind);
+}
 inline std::optional<std::vector<Record>> parse(const std::string& raw){
     if(raw.size()>MaxHistoryBytes)return {};
     std::istringstream in(raw);std::string line;
@@ -151,7 +156,8 @@ inline bool clearStale(const fs::path& p){
 class History {
     using Clock=std::chrono::steady_clock;
     fs::path dir_,path_,dest_;
-    bool active_=false,pollEnabled_=false;
+    bool active_=false,pollEnabled_=false,historyReadable_=true;
+    bool persist()const{return historyReadable_&&save(path_,records);}
     Clock::time_point lastPoll_{},lastMeasure_{};
     uint64_t measured_=0,speed_=0;
     void trim(){
@@ -171,7 +177,13 @@ class History {
 public:
     std::vector<Record> records;
     explicit History(fs::path dir):dir_(std::move(dir)),path_(dir_/".download-history.tsv"){
-        if(auto raw=readFile(path_,MaxHistoryBytes))if(auto parsed=parse(*raw))records=std::move(*parsed);
+        if(auto raw=readFile(path_,MaxHistoryBytes)){
+            if(auto parsed=parse(*raw))records=std::move(*parsed);
+            else historyReadable_=false;
+        }else{
+            struct stat st{};
+            historyReadable_=lstat(path_.c_str(),&st)!=0&&errno==ENOENT;
+        }
         // A process which no longer exists must not remain displayed as active.
         // Defer writing this recovery until a subsequent operation (read-only startup).
         for(auto& r:records)if(!terminal(r.state)&&r.state!="waiting"){r.state="interrupted";r.detail="Previous session ended";}
@@ -187,7 +199,7 @@ public:
         auto when=std::time(nullptr);auto previous=records;
         records.insert(records.begin()+(active()?1:0),
                        Record{std::move(id),std::move(title),std::move(kind),"waiting","Waiting for previous download",0,total,when>0?uint64_t(when):0});
-        trim();if(!save(path_,records)){records=std::move(previous);return false;}return true;
+        trim();if(!persist()){records=std::move(previous);return false;}return true;
     }
     std::optional<Record> nextQueued()const{
         // Waiting records are newest-first, so iterate backwards for FIFO dispatch.
@@ -199,7 +211,7 @@ public:
         if(it==records.end())return false;
         auto previous=*it;
         it->state="cancelled";it->detail=field(std::move(detail),240);
-        if(!save(path_,records)){*it=std::move(previous);return false;}return true;
+        if(!persist()){*it=std::move(previous);return false;}return true;
     }
     bool start(std::string id,std::string title,std::string kind,uint64_t total=0,fs::path destination={}){
         if(active())return false;
@@ -220,7 +232,7 @@ public:
         records.insert(records.begin(),Record{std::move(id),std::move(title),std::move(kind),"starting","Preparing download",0,total,when>0?uint64_t(when):0});
         trim();
         active_=true;speed_=measured_=0;lastMeasure_=Clock::now();lastPoll_={};
-        if(!save(path_,records)&&promoting){
+        if(!persist()&&promoting){
             // Never dispatch a queued operation unless its promotion was durably recorded.
             records=std::move(previous);active_=false;speed_=0;dest_.clear();pollEnabled_=false;return false;
         }
@@ -233,7 +245,7 @@ public:
         r.state=std::move(state);r.detail=field(std::move(detail),240);
         if(r.state!="downloading")speed_=0;
         // Persist transitions only; avoid writes for repeated, high-frequency progress updates.
-        if(changed)save(path_,records);
+        if(changed)persist();
         return true;
     }
     bool update(std::string state,std::string detail,uint64_t bytes,uint64_t total){
@@ -272,7 +284,7 @@ public:
         r.state=std::move(state);r.detail=field(std::move(detail),240);
         if((r.state=="complete"||r.state=="downloaded"||r.state=="queued")&&r.total)r.bytes=r.total;
         active_=false;speed_=0;dest_.clear();pollEnabled_=false;
-        save(path_,records);return true;
+        persist();return true;
     }
 };
 } // namespace downloads

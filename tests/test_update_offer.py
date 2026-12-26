@@ -61,6 +61,7 @@ cp "$MANIFEST" "$out"
             r=subprocess.run(['sh',manager,'update-check-manual',app],env=env,check=True,capture_output=True,text=True)
             self.assertEqual(log.read_text().splitlines(),['ipv4'])
             old_dir=app/'versions/0.2.8';old_dir.mkdir();(old_dir/'.anberhub-owned').write_text('0.2.8\n')
+            (old_dir/'anberhub').write_bytes(b'old binary');(old_dir/'catalog.tsv').write_text('ANBERHUB\t1\n')
             (old_dir/'manage.sh').write_text('  wanted='+hashlib.sha256(old).hexdigest()+'\n')
             (app/'previous').write_text('0.2.8\n');(app/'current').write_text('0.2.10\n')
             subprocess.run(['sh',updater,'--rollback'],env=env,check=True,capture_output=True)
@@ -80,6 +81,7 @@ cp "$MANIFEST" "$out"
         with tempfile.TemporaryDirectory() as name:
             d=pathlib.Path(name);app=d/'anberhub';app.mkdir();old_dir=app/'versions/0.2.8';old_dir.mkdir(parents=True)
             (app/'current').write_text('0.2.8\n');(old_dir/'.anberhub-owned').write_text('0.2.8\n')
+            (old_dir/'anberhub').write_bytes(b'old binary');(old_dir/'catalog.tsv').write_text('ANBERHUB\t1\n')
             updater=app/'update.sh';old=(ROOT/'tests/fixtures/update-v2-ipv4-tar.sh').read_bytes();updater.write_bytes(old)
             old_manager=old_dir/'manage.sh';old_manager.write_text('  wanted='+hashlib.sha256(old).hexdigest()+'\n')
             manager=d/'manage.sh';manager.write_bytes(build_manager())

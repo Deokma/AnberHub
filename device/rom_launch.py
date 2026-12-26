@@ -1,434 +1,125 @@
-"""Launch installed ROM files with appropriate emulators.
-
-Auto-detects emulator paths and cores for RetroArch and standalone emulators.
-Supports systems.json launch configuration override.
-"""
-import json
+"""Run a selected local ROM and retain the manager until the emulator exits."""
 import os
-import pathlib
+import re
 import shutil
 import subprocess
-import tempfile
-import time
 from pathlib import Path
 
+import rom_install
 import systems
 
-Path = pathlib.Path
-
-# Cache for found emulators and cores
-_EMULATOR_CACHE = {}
-_CORE_CACHE = {}
-
-# Common RetroArch executable paths
-RETROARCH_CANDIDATES = [
+# Probe fixed locations on each launch. Firmware changes and card swaps can
+# invalidate both the executable and core paths stored by older releases.
+RETROARCH_CANDIDATES = (
     "retroarch",
     "/opt/muos/bin/retroarch",
-    "/mnt/mmc/ROMS/Ports/retroarch/retroarch",
     "/usr/bin/retroarch",
     "/usr/local/bin/retroarch",
     "/bin/retroarch",
-]
-
-# Common core search paths
-CORE_SEARCH_PATHS = [
+    "/mnt/mmc/ROMS/Ports/retroarch/retroarch",
+)
+CORE_SEARCH_PATHS = (
     "/opt/muos/retroarch/cores",
-    "/mnt/mmc/ROMS/BIOS",
-    "/mnt/mmc/ROMS/Cores",
+    "/opt/muos/share/core",
+    "/run/muos/storage/core",
+    "/mnt/mmc/MUOS/core",
+    "/usr/lib/libretro",
     "/usr/lib/retroarch/cores",
     "/usr/local/lib/retroarch/cores",
     "/var/lib/retroarch/cores",
-]
-
-def _require(ok, reason):
-    if not ok:
-        raise ValueError(reason)
-
-
-def _find_retroarch():
-    """Find RetroArch executable."""
-    if "retroarch" in _EMULATOR_CACHE:
-        return _EMULATOR_CACHE["retroarch"]
-    
-    for candidate in RETROARCH_CANDIDATES:
-        if shutil.which(candidate) is not None:
-            _EMULATOR_CACHE["retroarch"] = candidate
-            return candidate
-    
-    # Try find command as last resort
-    try:
-        result = subprocess.run(
-            ["find", "/", "-name", "retroarch", "-type", "f", "-executable"],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            paths = [p.strip() for p in result.stdout.split('\n') if p.strip()]
-            # Prefer system paths
-            for path in paths:
-                if "/opt/" in path or "/usr/" in path or "/mnt/mmc/" in path:
-                    _EMULATOR_CACHE["retroarch"] = path
-                    return path
-            _EMULATOR_CACHE["retroarch"] = paths[0]
-            return paths[0]
-    except (subprocess.TimeoutExpired, FileNotFoundError, PermissionError):
-        pass
-    
-    return None
+    "/mnt/mmc/ROMS/Cores",
+    "/mnt/mmc/ROMS/BIOS",
+)
+_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}\Z")
 
 
-def _find_core(core_name):
-    """Find RetroArch core library."""
-    cache_key = f"core:{core_name}"
-    if cache_key in _CORE_CACHE:
-        return _CORE_CACHE[cache_key]
-    
-    # Check standard core name patterns
-    core_patterns = [
-        core_name,
-        f"{core_name}.so",
-        f"{core_name}_libretro.so",
-        f"libretro_{core_name}.so",
-    ]
-    
-    for pattern in core_patterns:
-        for search_path in CORE_SEARCH_PATHS:
-            candidate = Path(search_path) / pattern
-            if candidate.exists() and os.access(candidate, os.R_OK):
-                _CORE_CACHE[cache_key] = str(candidate)
-                return str(candidate)
-    
-    # Try find command as last resort
-    try:
-        for pattern in core_patterns:
-            result = subprocess.run(
-                ["find", "/", "-name", pattern, "-type", "f"],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            if result.returncode == 0 and result.stdout.strip():
-                paths = [p.strip() for p in result.stdout.split('\n') if p.strip()]
-                # Prefer system paths
-                for path in paths:
-                    if "/opt/" in path or "/usr/" in path or "/mnt/mmc/" in path:
-                        _CORE_CACHE[cache_key] = path
-                        return path
-                _CORE_CACHE[cache_key] = paths[0]
-                return paths[0]
-    except (subprocess.TimeoutExpired, FileNotFoundError, PermissionError):
-        pass
-    
-    return None
+def _component(value):
+    if not isinstance(value, str) or not _COMPONENT.fullmatch(value):
+        raise ValueError("Invalid launch configuration")
+    return value
 
 
-def _find_emulator(emulator_name):
-    """Find standalone emulator executable."""
-    if emulator_name in _EMULATOR_CACHE:
-        return _EMULATOR_CACHE[emulator_name]
-    
-    # Check PATH first
-    path = shutil.which(emulator_name)
-    if path:
-        _EMULATOR_CACHE[emulator_name] = path
-        return path
-    
-    # Common standalone emulator paths
-    candidates = [
-        f"/usr/bin/{emulator_name}",
-        f"/usr/local/bin/{emulator_name}",
-        f"/opt/muos/bin/{emulator_name}",
-        f"/mnt/mmc/ROMS/Ports/{emulator_name}/{emulator_name}",
-    ]
-    
+def _find_emulator(name):
+    name = _component(name)
+    candidates = RETROARCH_CANDIDATES if name == "retroarch" else (
+        name, f"/usr/bin/{name}", f"/usr/local/bin/{name}", f"/opt/muos/bin/{name}",
+        f"/mnt/mmc/ROMS/Ports/{name}/{name}",
+    )
     for candidate in candidates:
-        if os.path.exists(candidate) and os.access(candidate, os.X_OK):
-            _EMULATOR_CACHE[emulator_name] = candidate
-            return candidate
-    
-    # Try find command
-    try:
-        result = subprocess.run(
-            ["find", "/", "-name", emulator_name, "-type", "f", "-executable"],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            paths = [p.strip() for p in result.stdout.split('\n') if p.strip()]
-            # Prefer system paths
-            for path in paths:
-                if "/opt/" in path or "/usr/" in path or "/mnt/mmc/" in path:
-                    _EMULATOR_CACHE[emulator_name] = path
-                    return path
-            _EMULATOR_CACHE[emulator_name] = paths[0]
-            return paths[0]
-    except (subprocess.TimeoutExpired, FileNotFoundError, PermissionError):
-        pass
-    
+        path = shutil.which(candidate)
+        if path and Path(path).is_file():
+            return path
     return None
 
 
-def _save_cache(app):
-    """Save emulator and core cache to file."""
-    cache_file = Path(app) / ".emulator-cache.json"
-    cache_data = {
-        "emulators": _EMULATOR_CACHE,
-        "cores": _CORE_CACHE,
-        "timestamp": time.time()
-    }
-    try:
-        with open(cache_file, "w") as f:
-            json.dump(cache_data, f)
-    except (IOError, OSError):
-        pass
+def _find_core(name):
+    name = _component(name)
+    patterns = (name,) if name.endswith(".so") else (
+        name, name + ".so", name + "_libretro.so", "libretro_" + name + ".so",
+    )
+    for pattern in patterns:
+        for directory in CORE_SEARCH_PATHS:
+            path = Path(directory) / pattern
+            if path.is_file() and os.access(path, os.R_OK):
+                return str(path)
+    return None
 
 
-def _load_cache(app):
-    """Load emulator and core cache from file."""
-    global _EMULATOR_CACHE, _CORE_CACHE
-    cache_file = Path(app) / ".emulator-cache.json"
-    try:
-        if cache_file.exists():
-            with open(cache_file, "r") as f:
-                cache_data = json.load(f)
-                # Only use cache if it's less than 1 hour old
-                if time.time() - cache_data.get("timestamp", 0) < 3600:
-                    _EMULATOR_CACHE.update(cache_data.get("emulators", {}))
-                    _CORE_CACHE.update(cache_data.get("cores", {}))
-    except (IOError, OSError, json.JSONDecodeError):
-        pass
+def _resolve(spec):
+    # The bundled registry is the single source of defaults, including for
+    # systems with a local override explicitly reverting launch to null.
+    config = spec.get("launch") or systems.SYSTEMS[spec["id"]]["launch"]
+    name = config["emulator"]
+    emulator = _find_emulator(name)
+    core = config.get("core") if name == "retroarch" else None
+    return emulator, _find_core(core) if core else None, bool(core)
 
 
 def launch(app, system_id, rom_name, status=None):
-    """Launch a ROM file with appropriate emulator.
-    
-    Args:
-        app: Application directory path
-        system_id: System ID (e.g., 'nes', 'snes')
-        rom_name: ROM filename (must exist in system's ROM directory)
-        status: Optional status callback for progress updates
-    
-    Returns:
-        subprocess.CompletedProcess or None if launched successfully
-        
-    Raises:
-        ValueError: If ROM not found or emulator not available
-        FileNotFoundError: If ROM file doesn't exist
-    """
-    # Load cache
-    _load_cache(app)
-    
-    # Get system configuration
+    """Wait for a local emulator. Report startup and late failures to the UI."""
     rows = systems.load_systems(app)
-    _require(isinstance(system_id, str) and system_id in rows, "Unknown system")
+    if not isinstance(system_id, str) or system_id not in rows:
+        raise ValueError("Unknown system")
     spec = rows[system_id]
-    
-    # Get ROM path
-    target, fallback = systems.rom_target(app, system_id, create=False)
-    rom_path = target / rom_name
-    
-    _require(rom_path.exists() and rom_path.is_file(), f"ROM file not found: {rom_name}")
-    
-    # Get launch configuration
-    launch_config = spec.get("launch")
-    
-    # Determine emulator and core
-    emulator = None
-    core = None
-    args = []
-    
-    if launch_config:
-        # Use explicit launch configuration
-        emulator_name = launch_config.get("emulator")
-        core_name = launch_config.get("core")
-        
-        if emulator_name == "retroarch":
-            emulator = _find_retroarch()
-            if core_name:
-                core = _find_core(core_name)
-                if not core:
-                    raise ValueError(f"Core not found: {core_name}")
-                args = ["-L", core, str(rom_path)]
-            else:
-                args = [str(rom_path)]
-        else:
-            emulator = _find_emulator(emulator_name)
-            if not emulator:
-                raise ValueError(f"Emulator not found: {emulator_name}")
-            args = [str(rom_path)]
-    else:
-        # Auto-detect based on system
-        emulator = _find_retroarch()
-        if not emulator:
-            raise ValueError("RetroArch not found")
-        
-        # Map system to default core
-        core_map = {
-            "nes": "nestopia_libretro",
-            "snes": "snes9x_libretro",
-            "gb": "gambatte_libretro",
-            "gbc": "gambatte_libretro",
-            "gba": "mgba_libretro",
-            "megadrive": "genesis_plus_gx_libretro",
-            "segacd": "genesis_plus_gx_libretro",
-            "sega32x": "picodrive_libretro",
-            "psx": "pcsx_rearmed_libretro",
-            "nds": "melonds_libretro",
-            "psp": "ppsspp_libretro",
-            "n64": "mupen64plus_next_libretro",
-            "dreamcast": "flycast_libretro",
-            "mame": "mame2003_plus_libretro",
-            "fbneo": "fbneo_libretro",
-            "pico8": "fake08_libretro",
-            "scummvm": "",  # Standalone
-            "doom": "prboom_libretro",
-            "pcengine": "mednafen_pce_libretro",
-            "ngpc": "mednafen_ngp_libretro",
-            "wonderswan": "mednafen_wswan_libretro",
-            "vb": "mednafen_vb_libretro",
-        }
-        
-        core_name = core_map.get(system_id)
-        if core_name:
-            core = _find_core(core_name)
-            if not core:
-                # Try alternative cores
-                alt_cores = {
-                    "nes": "fceumm_libretro",
-                    "megadrive": "picodrive_libretro",
-                    "mame": "mame2010_libretro",
-                }
-                if system_id in alt_cores:
-                    core = _find_core(alt_cores[system_id])
-            
-            if not core:
-                raise ValueError(f"No suitable core found for {system_id}")
-            
-            args = ["-L", core, str(rom_path)]
-        else:
-            args = [str(rom_path)]
-    
+    rom_install._safe_name(rom_name)
+    allowed = set(spec["extensions"]) - set(spec["archive_extensions"])
+    if not systems.extension(rom_name, allowed):
+        raise ValueError("Unsupported ROM extension")
+
+    target, _ = systems.rom_target(app, system_id, create=False)
+    try:
+        with systems.open_directory(target) as directory:
+            with rom_install._open_regular(dir_fd=directory, name=rom_name) as (_, info):
+                rom_install._size_ok(info.st_size, spec)
+    except OSError:
+        raise ValueError("ROM file not found") from None
+
+    emulator, core, needs_core = _resolve(spec)
     if not emulator:
-        raise ValueError(f"No emulator available for {system_id}")
-    
-    # Update status if provided
+        raise ValueError("Emulator not found")
+    if needs_core and not core:
+        raise ValueError("Emulator core not found")
+    command = [emulator]
+    if core:
+        command.extend(["-L", core])
+    command.append(str(target / rom_name))
     if status:
         status.write("launching", f"Launching {rom_name}")
-    
-    # Save cache for future use
-    _save_cache(app)
-    
-    # Launch the emulator
     try:
-        # For RetroArch with -L flag, or standalone emulator
-        process = subprocess.Popen(
-            [emulator] + args,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True
-        )
-        
-        # Wait a moment to ensure process started
-        time.sleep(0.5)
-        
-        # Check if process is still running
-        if process.poll() is not None:
-            return_code = process.returncode
-            if return_code != 0:
-                raise ValueError(f"Emulator exited with code {return_code}")
-        
-        return process
-        
-    except FileNotFoundError:
-        raise ValueError(f"Emulator not found: {emulator}")
-    except PermissionError:
-        raise ValueError(f"Permission denied executing: {emulator}")
-    except OSError as e:
-        raise ValueError(f"Failed to launch emulator: {e}")
+        result = subprocess.run(command, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise ValueError("Emulator failed to start") from None
+    if result.returncode:
+        raise ValueError("Emulator exited with an error")
+    return result
 
 
 def test_emulator_availability(app, system_id=None):
-    """Test emulator availability for system(s).
-    
-    Returns dict mapping system_id to (emulator_found, core_found) status.
-    """
-    _load_cache(app)
-    rows = systems.load_systems(app)
-    
+    """Return {system_id: (emulator_found, core_found)} without launching."""
     results = {}
-    
-    if system_id:
-        systems_to_check = [system_id] if system_id in rows else []
-    else:
-        systems_to_check = list(rows.keys())
-    
-    for sid in systems_to_check:
-        spec = rows[sid]
-        launch_config = spec.get("launch")
-        
-        emulator_found = False
-        core_found = False
-        
-        if launch_config:
-            emulator_name = launch_config.get("emulator")
-            core_name = launch_config.get("core")
-            
-            if emulator_name == "retroarch":
-                emulator_found = _find_retroarch() is not None
-                if core_name:
-                    core_found = _find_core(core_name) is not None
-                else:
-                    core_found = True  # No core required
-            else:
-                emulator_found = _find_emulator(emulator_name) is not None
-                core_found = True  # Standalone emulators don't use cores
-        else:
-            emulator_found = _find_retroarch() is not None
-            if emulator_found:
-                # Check if we have a default core
-                core_map = {
-                    "nes": "nestopia_libretro",
-                    "snes": "snes9x_libretro",
-                    "gb": "gambatte_libretro",
-                    "gbc": "gambatte_libretro",
-                    "gba": "mgba_libretro",
-                    "megadrive": "genesis_plus_gx_libretro",
-                    "segacd": "genesis_plus_gx_libretro",
-                    "sega32x": "picodrive_libretro",
-                    "psx": "pcsx_rearmed_libretro",
-                    "nds": "melonds_libretro",
-                    "psp": "ppsspp_libretro",
-                    "n64": "mupen64plus_next_libretro",
-                    "dreamcast": "flycast_libretro",
-                    "mame": "mame2003_plus_libretro",
-                    "fbneo": "fbneo_libretro",
-                    "pico8": "fake08_libretro",
-                    "doom": "prboom_libretro",
-                    "pcengine": "mednafen_pce_libretro",
-                    "ngpc": "mednafen_ngp_libretro",
-                    "wonderswan": "mednafen_wswan_libretro",
-                    "vb": "mednafen_vb_libretro",
-                }
-                
-                core_name = core_map.get(sid)
-                if core_name:
-                    core_found = _find_core(core_name) is not None
-                    if not core_found:
-                        # Try alternatives
-                        alt_cores = {
-                            "nes": "fceumm_libretro",
-                            "megadrive": "picodrive_libretro",
-                            "mame": "mame2010_libretro",
-                        }
-                        if sid in alt_cores:
-                            core_found = _find_core(alt_cores[sid]) is not None
-                else:
-                    core_found = True  # No core required (e.g., scummvm)
-        
-        results[sid] = (emulator_found, core_found)
-    
-    _save_cache(app)
+    for sid, spec in systems.load_systems(app).items():
+        if system_id is None or sid == system_id:
+            emulator, core, needs_core = _resolve(spec)
+            results[sid] = (bool(emulator), not needs_core or bool(core))
     return results

@@ -166,12 +166,19 @@ public:
         SDL_RenderCopy(r,it->second,nullptr,&dst);return true;
     }
 };
+inline void focusFrame(SDL_Renderer* r,int x,int y,int w,int h,float activity){
+    const C colors[]={{20,111,172,255},{48,117,26,255},{174,161,255,255},{40,76,126,255}};
+    auto edge=aero::lerp(colors[aero::themeIndex],aero::palette().selectBorder,(1.f-activity)*.4f);
+    aero::outline(r,x+1,y+1,w-2,h-2,edge);
+    aero::outline(r,x+2,y+2,w-4,h-4,edge);
+    aero::fill(r,x+3,y+h-4,w-6,2,edge);
+}
 inline void tile(SDL_Renderer* r,int x,int y,int w,int h,C tint,bool selected,float activity=1.f){
     auto p=aero::palette();
     if(selected)aero::explorerSelection(r,x,y,w,h,activity);
     else aero::windowPanel(r,x,y,w,h);
     // A restrained tinted stage, separate from the readable caption.
-    aero::gradient(r,x+3,y+3,w-6,h-43,aero::lerp(p.panelTop,tint,.025f),aero::lerp(p.panelBottom,tint,.08f),4,7);
-    if(selected)aero::fill(r,x+4,y+h-4,w-8,3,aero::lerp(tint,p.selectBorder,.42f));
+    aero::gradient(r,x+3,y+3,w-6,h-54,aero::lerp(p.panelTop,tint,.025f),aero::lerp(p.panelBottom,tint,.08f),4,7);
+    if(selected)focusFrame(r,x,y,w,h,activity);
 }
 }

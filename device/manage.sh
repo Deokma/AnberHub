@@ -70,6 +70,7 @@ update-check|update-check-manual|update-apply)
       5f0f09b89057d017f6093de7a92904d5e07c4f8ae850d1136cb6401a8e3cfae3) backup="$root/update.sh.before-network-hotfix";;
       f7eada3a5858951d85b860965a7343ef3d23fa38c9f635dd023e373d8c2f2028) backup="$root/update.sh.before-tar-release";;
       2f948ba2382473eccb59ec55985e7d6b650c3742c2e6cd7b22939336a5bfe69d) backup="$root/update.sh.before-tar-hotfix";;
+      9714c255d54097313c118125142df3341dc9592ef9fbf01046b7ec2d94e3aec6) backup="$root/update.sh.before-030";;
       *) exit 3;;
     esac
     tmp=$(mktemp "$root/.updater-v2.XXXXXX")
@@ -93,7 +94,13 @@ store)
   ;;
 refresh)
   catalog="$1"
-  curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 12582912 -o "$catalog.next" 'https://deokma.github.io/AnberHub/catalog.tsv'
+  [ ! -L "$catalog.next" ] && [ ! -d "$catalog.next" ] || exit 3
+  tmp=$(mktemp "$(dirname -- "$catalog")/.anberhub-catalog.XXXXXX") || exit 7
+  trap 'rm -f -- "$tmp"' EXIT
+  trap 'exit 130' HUP INT TERM
+  curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 60 --max-filesize 12582912 -o "$tmp" 'https://deokma.github.io/AnberHub/catalog.tsv' || exit 10
+  [ -s "$tmp" ] && [ "$(wc -c < "$tmp" | tr -d ' ')" -le 12582912 ] || exit 5
+  mv -f -- "$tmp" "$catalog.next" || exit 7
   ;;
 sonic-update)
   dest="$1"

@@ -2,6 +2,9 @@
 #include "rom_artwork_index.hpp"
 #include <algorithm>
 #include <array>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,13 +72,39 @@ inline unsigned preference(unsigned region_mask){
     return 16;
 }
 struct Match {std::string_view name;unsigned priority;size_t qualifiers;};
+// The strings live in the embedded platform table. Build a lookup once on an
+// artwork worker and share it across the page, retaining just the active system.
+using NameIndex=std::unordered_multimap<std::string,std::string_view>;
+inline std::shared_ptr<const NameIndex> indexFor(std::string_view system){
+    auto all=rom_artwork_index::names(system);
+    if(all.empty())return {};
+    static std::mutex guard;
+    static const char* active=nullptr;
+    static std::shared_ptr<const NameIndex> cached;
+    std::lock_guard<std::mutex> lock(guard);
+    if(active==all.data())return cached;
+    auto index=std::make_shared<NameIndex>();
+    index->reserve(1+std::count(all.begin(),all.end(),'\n'));
+    const auto* start=all.data();
+    while(!all.empty()){
+        auto end=all.find('\n');
+        auto name=all.substr(0,end);
+        index->emplace(parse(name).key,name);
+        if(end==std::string_view::npos)break;
+        all.remove_prefix(end+1);
+    }
+    active=start;
+    cached=std::move(index);
+    return cached;
+}
 inline std::vector<std::string> candidates(std::string_view system,std::string_view title,size_t limit=3){
     auto wanted=parse(title);if(wanted.key.empty()||limit==0)return {};
-    auto all=rom_artwork_index::names(system);std::vector<Match> matches;
+    auto index=indexFor(system);if(!index)return {};
+    std::vector<Match> matches;
     auto full=normalized(title);
-    while(!all.empty()){
-        auto end=all.find('\n');auto name=all.substr(0,end);
-        if(end==std::string_view::npos)all={};else all.remove_prefix(end+1);
+    auto range=index->equal_range(wanted.key);
+    for(auto it=range.first;it!=range.second;++it){
+        auto name=it->second;
         if(name==title)return {std::string(name)}; // exact canonical filename
         auto item=parse(name);if(item.key!=wanted.key)continue;
         if(wanted.regions&&item.regions&&(wanted.regions&item.regions)==0)continue;

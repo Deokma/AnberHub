@@ -23,6 +23,7 @@ from systems import MAX_ROM_ARCHIVE
 Path = pathlib.Path
 MAX_ROM_FILES = 8
 MAX_LIST_ROM_FILES = 4096
+_LEGACY_ROOT = Path("/roms")
 MAX_DESCRIPTOR = 1024 * 1024
 _CHUNK = 1024 * 1024
 _ARCHIVES = {".zip", ".7z", ".rar"}
@@ -365,7 +366,12 @@ def _publish_items(items, handles, app, system_id, spec, status, archive_digest)
                     else:
                         # Keep a duplicate of the staging inode open and ensure
                         # publication still names our inode, even during rollback.
-                        published.append((name, os.dup(tmp_fd), tmp_st))
+                        try:
+                            held = os.dup(tmp_fd)
+                        except BaseException:
+                            _unlink_own(fd, name, tmp_st)
+                            raise
+                        published.append((name, held, tmp_st))
                     _require(_case_match(fd, name) == name, "ROM file already exists")
                     now = os.stat(name, dir_fd=fd, follow_symlinks=False)
                     _require(stat.S_ISREG(now.st_mode) and _same_inode(now, published[-1][2]),
@@ -458,33 +464,8 @@ def list_roms(app, system_id):
     except OSError:
         raise ValueError("Unsafe ROM folder") from None
     
-    # Check for legacy /roms path if current target is not a good muOS path
-    good_paths = ["/mnt/mmc/ROMS", "/mnt/mmc/roms", "/mnt/sdcard/ROMS", "/mnt/sdcard/roms"]
-    is_good_path = any(str(target).startswith(path) for path in good_paths)
-    
-    if not is_good_path:
-        legacy_path = Path("/roms") / system_id
-        if legacy_path.exists() and legacy_path.is_dir():
-            try:
-                with systems.open_directory(legacy_path) as fd:
-                    for name in systems.scan_names(fd):
-                        if systems.extension(name, allowed) is None:
-                            continue
-                        try:
-                            _safe_name(name)
-                            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                        except (ValueError, FileNotFoundError):
-                            continue
-                        if stat.S_ISREG(st.st_mode):
-                            # Check if file already in result (from target)
-                            already_exists = any(r[0] == name for r in result)
-                            if not already_exists:
-                                result.append((name, st.st_size, str(legacy_path)))  # Add path info
-                                _require(len(result) <= MAX_LIST_ROM_FILES, "Too many ROM files")
-            except (FileNotFoundError, OSError):
-                # Legacy path not accessible
-                pass
-    
+    # Launch and delete use this same platform directory. Never merge
+    # identically named entries from a different SD card or library.
     # Sort by filename case-insensitively
     return sorted(result, key=lambda item: (item[0].casefold(), item[0]))
 
@@ -509,135 +490,55 @@ def delete_rom(app, system_id, filename):
         raise ValueError("ROM folder not found") from None
 
 
+class _MigrationStatus:
+    def write(self, *args):
+        pass
+
+
 def migrate_legacy_roms(app, system_id, status=None):
-    """Migrate ROMs from legacy /roms/<id> to /mnt/mmc/ROMS/<id> if needed.
-    
-    Args:
-        app: Application directory path
-        system_id: System ID to check for migration
-        status: Optional status callback for progress updates
-    
-    Returns:
-        List of migrated filenames
-    """
+    """Explicitly copy legacy ROMs without moving or deleting originals."""
     rows = systems.load_systems(app)
     _require(isinstance(system_id, str) and system_id in rows, "Unknown system")
-    
-    # Get current target (should be muOS path)
-    current_target, current_fallback = systems.rom_target(app, system_id, create=False)
-    
-    # Check if we're already using a good path
-    good_paths = ["/mnt/mmc/ROMS", "/mnt/mmc/roms", "/mnt/sdcard/ROMS", "/mnt/sdcard/roms"]
-    is_good_path = any(str(current_target).startswith(path) for path in good_paths)
-    
-    if is_good_path:
-        return []  # Already using a good path
-    
-    # Check for legacy /roms path
-    legacy_path = Path("/roms") / system_id
-    if not legacy_path.exists() or not legacy_path.is_dir():
-        return []
-    
-    # Get list of ROMs in legacy directory
     spec = rows[system_id]
     allowed = set(spec["extensions"]) - set(spec["archive_extensions"])
-    legacy_files = []
-    
+    legacy = _LEGACY_ROOT / system_id
+    target, _ = systems.rom_target(app, system_id, create=False)
+    if legacy == target:
+        return []
+    migrated = []
     try:
-        with systems.open_directory(legacy_path) as fd:
-            for name in systems.scan_names(fd):
-                if systems.extension(name, allowed) is None:
+        with systems.open_directory(legacy) as fd:
+            names = systems.scan_names(fd)
+            if not names:
+                return []
+            target, _ = systems.rom_target(app, system_id, create=True)
+            with systems.open_directory(target) as dest:
+                if _same_inode(os.fstat(fd), os.fstat(dest)):
+                    return []
+                existing = {name.casefold() for name in systems.scan_names(dest)}
+            quiet = _MigrationStatus()
+            for name in names:
+                suffix = systems.extension(name, allowed)
+                if suffix is None or name.casefold() in existing:
                     continue
                 try:
                     _safe_name(name)
-                    st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                except (ValueError, FileNotFoundError):
+                    with _open_regular(dir_fd=fd, name=name) as (source, st):
+                        _size_ok(st.st_size, spec)
+                        # Reuse the normal verified publication and FAT rollback.
+                        items = [(name, legacy / name, st.st_size, suffix)]
+                        _install_items(items, app, system_id, spec, quiet,
+                                       stable_handles={name: source})
+                except InterruptedError:
+                    raise
+                except (OSError, ValueError):
                     continue
-                if stat.S_ISREG(st.st_mode):
-                    legacy_files.append((name, st.st_size))
-    except (FileNotFoundError, OSError):
-        return []
-    
-    if not legacy_files:
-        return []
-    
-    # Ensure current target exists
-    if status:
-        status.write("checking", f"Migrating {len(legacy_files)} ROM(s) from legacy location")
-    
-    target, fallback = systems.rom_target(app, system_id, create=True)
-    migrated = []
-    
-    try:
-        with systems.open_directory(target) as target_fd:
-            for filename, size in legacy_files:
-                # Check if file already exists in target
-                found = _case_match(target_fd, filename)
-                if found:
-                    # File already exists in target, skip
-                    continue
-                
-                # Try to move file from legacy location
-                try:
-                    with _open_regular(dir_fd=None, name=legacy_path / filename) as (src_handle, src_st):
-                        # Verify file integrity
-                        src_handle.seek(0)
-                        expected = _digest(src_handle)
-                        
-                        # Create temporary file in target
-                        tmp_name, tmp_fd = _temporary(target_fd)
-                        tmp_st = os.fstat(tmp_fd)
-                        
-                        try:
-                            # Copy file
-                            src_handle.seek(0)
-                            _copy_verified(target_fd, tmp_fd, src_handle, size, expected)
-                            
-                            # Link or move to final location
-                            try:
-                                os.link(tmp_name, filename, src_dir_fd=target_fd, dst_dir_fd=target_fd, follow_symlinks=False)
-                            except OSError as exc:
-                                if exc.errno not in _LINK_UNSUPPORTED:
-                                    raise
-                                # FAT/exFAT - create new file
-                                final_fd = os.open(filename, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                                                   | os.O_CLOEXEC, 0o644, dir_fd=target_fd)
-                                final_st = os.fstat(final_fd)
-                                with os.fdopen(tmp_fd, "rb", closefd=False) as source:
-                                    _copy_verified(target_fd, final_fd, source, size, expected)
-                                os.close(final_fd)
-                            
-                            # Verify file was created
-                            now = os.stat(filename, dir_fd=target_fd, follow_symlinks=False)
-                            _require(stat.S_ISREG(now.st_mode), "Migration failed")
-                            
-                            # Remove from legacy location
-                            try:
-                                os.unlink(str(legacy_path / filename))
-                            except OSError:
-                                # If we can't remove, at least we copied it
-                                pass
-                            
-                            migrated.append(filename)
-                            
-                            if status and len(migrated) % 5 == 0:
-                                status.write("checking", f"Migrated {len(migrated)}/{len(legacy_files)} ROMs")
-                            
-                        finally:
-                            _unlink_own(target_fd, tmp_name, tmp_st)
-                            os.close(tmp_fd)
-                            
-                except (OSError, ValueError) as e:
-                    # Skip this file but continue with others
-                    continue
-    
-    except (OSError, ValueError):
-        # Migration failed, but that's OK
+                existing.add(name.casefold())
+                migrated.append(name)
+                if status:
+                    status.write("checking", f"Copied {len(migrated)} legacy ROM(s)")
+    except FileNotFoundError:
         pass
-    
-    if status and migrated:
-        status.write("checking", f"Migrated {len(migrated)} ROM(s) to new location")
-    
     return migrated
 
 

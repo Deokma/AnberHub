@@ -33,13 +33,89 @@ int main(int argc,char**argv){
     if(!rom_artwork::local(fixture,fixture/"muos",{"nes","Super Mario Bros. (World)",false}).w)return 23;
     if(rom_artwork::local(fixture,fixture/"muos",{"gba","Super Mario Bros. (World)",false}).w)return 24;
     auto cache=std::filesystem::path(argv[3]).parent_path()/"cache";
-    auto await=[&](artwork::Loader& l){
-        l.request("ob:alienhominid");
-        for(int i=0;i<200;i++){if(auto im=l.take("ob:alienhominid"))return im->w>0;std::this_thread::sleep_for(std::chrono::milliseconds(20));}
+    auto await=[&](artwork::Loader& l,const std::string& id){
+        l.request(id);
+        for(int i=0;i<200;i++){if(auto im=l.take(id))return im->w>0;std::this_thread::sleep_for(std::chrono::milliseconds(20));}
         return false;
     };
-    {artwork::Loader l(cache);if(!await(l))return 13;}
-    if(!std::filesystem::is_regular_file(cache/"ob_alienhominid.cover"))return 14;
+    {artwork::Loader l(cache);if(!await(l,"ob:alienhominid")||!await(l,"pm:sprout.zip"))return 13;}
+    if(!std::filesystem::is_regular_file(cache/"ob_alienhominid.cover")||!std::filesystem::is_regular_file(cache/"pm_sprout.zip.cover"))return 14;
+    // Three simultaneous jobs must all start before release, and keyed results
+    // must survive out-of-order completion. Changing the page discards stale queued work.
+    {
+        std::atomic<int> active{0},started{0},peak{0};
+        std::atomic<bool> release{false};
+        artwork::BatchLoader<std::string> batch([&](const std::string&,const std::atomic<bool>& stop){
+            int n=++active;int prior=peak;
+            while(n>prior&&!peak.compare_exchange_weak(prior,n)){}
+            ++started;
+            while(!stop&&!release)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            --active;return artwork::Image{1,1,{1,2,3,255}};
+        });
+        batch.request({{"a","a"},{"b","b"},{"c","c"},{"discard","discard"},{"b","b"}});
+        for(int i=0;i<500&&started<3;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if(started!=3||peak!=3)return 33;
+        batch.request({{"a","a"},{"b","b"},{"c","c"},{"d","d"},{"e","e"}});
+        release=true;
+        for(const auto& id:{"e","c","a","d","b"}){
+            bool ok=false;
+            for(int i=0;i<500;++i){if(auto im=batch.take(id)){ok=im->w==1;break;}std::this_thread::sleep_for(std::chrono::milliseconds(2));}
+            if(!ok)return 34;
+        }
+        if(started!=5||batch.take("discard"))return 35;
+    }
+    {
+        std::atomic<int> busy{0},cancelled{0};
+        artwork::BatchLoader<int> batch([&](int n,const std::atomic<bool>& stop){
+            if(n==1){
+                ++busy;
+                while(!stop)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                ++cancelled;
+            }
+            return artwork::Image{n,n,{}};
+        });
+        batch.request({{"a",1},{"b",1},{"c",1}});
+        for(int i=0;i<500&&busy<3;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if(busy!=3)return 36;
+        batch.request({{"new",2}});
+        for(int i=0;i<500&&cancelled<3;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if(cancelled!=3||batch.take("a"))return 37;
+    }
+    {
+        std::atomic<int> starts{0};
+        std::atomic<bool> unblock{false};
+        artwork::BatchLoader<int> batch([&](int,const std::atomic<bool>& stop){
+            if(++starts==1){
+                while(!unblock&&!stop)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                while(!unblock)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                return artwork::Image{};
+            }
+            return artwork::Image{1,1,{1,2,3,255}};
+        });
+        batch.request({{"again",0}});
+        for(int i=0;i<500&&!starts;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if(!starts){unblock=true;return 42;}
+        batch.request({});
+        batch.request({{"again",0}});
+        unblock=true;
+        std::optional<artwork::Image> im;
+        for(int i=0;i<500&&!im;++i){
+            im=batch.take("again");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        if(!im||!im->w||starts!=2)return 43;
+    }
+    {
+        auto dir=fixture/"budget";std::filesystem::create_directories(dir);
+        for(int i=0;i<511;++i)std::ofstream(dir/(std::to_string(i)+".cover"))<<"x";
+        artwork::DiskBudget budget;
+        auto scratch=dir/"scratch";
+        std::ofstream(scratch)<<"ok";
+        budget.commit(scratch,dir/"last.cover");
+        std::ofstream(scratch)<<"extra";
+        budget.commit(scratch,dir/"overflow.cover");
+        if(!std::filesystem::exists(dir/"last.cover")||std::filesystem::exists(dir/"overflow.cover"))return 38;
+    }
     if(SDL_Init(0)!=0)return 25;
     auto* surface=SDL_CreateRGBSurfaceWithFormat(0,320,240,32,SDL_PIXELFORMAT_RGBA32);
     auto* renderer=surface?SDL_CreateSoftwareRenderer(surface):nullptr;
@@ -56,9 +132,27 @@ int main(int argc,char**argv){
     };
     if(!awaitRom(true)||!std::filesystem::is_regular_file(remote/"rom-artwork-cache"/rom_artwork::cacheKey(onlineReq)))return 27;
     if(!awaitRom(false))return 28;
+    {
+        rom_artwork::Gallery retry(fixture,false,fixture/"muos");
+        Request missing{"nes","Restored.nes",true};
+        for(int i=0;i<200&&!retry.finished(missing);++i){
+            retry.update(renderer,{missing},10);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if(!retry.finished(missing))return 39;
+        std::filesystem::copy_file(argv[2],file.parent_path()/"Restored.png");
+        retry.update(renderer,{missing},50000);
+        if(!retry.finished(missing))return 40;
+        for(int i=0;i<200;++i){
+            retry.update(renderer,{missing},60010);
+            if(retry.finished(missing))break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if(!retry.draw(renderer,missing,0,0,80,80,60010,true))return 41;
+    }
     SDL_DestroyRenderer(renderer);SDL_FreeSurface(surface);SDL_Quit();
     // The second load must work with a disabled downloader, from the cached bytes.
     setenv("PATH","/nonexistent",1);
-    {artwork::Loader l(cache);if(!await(l))return 15;}
+    {artwork::Loader l(cache);if(!await(l,"ob:alienhominid")||!await(l,"pm:sprout.zip"))return 15;}
     std::cout<<"WebP, PNG, invalid input, URL allowlist, asynchronous fetch and offline cache: PASS\n";
 }

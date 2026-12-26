@@ -74,7 +74,7 @@ inline std::optional<Snapshot> read(const fs::path& app){
     Snapshot out;std::set<std::string> systems,sources,folders;std::set<std::pair<std::string,std::string>> files;
     size_t lines=0;
     while(std::getline(in,line)){
-        if(++lines>12000)return {};
+        if(++lines>12000||line.size()>8192)return {};
         auto v=fields(line);if((v.size()!=4&&(v.size()!=5||v[0]!="available"))||!custom_sources::id_ok(v[1]))return {};
         if(v[0]=="system"){
             if(!plain_text(v[2],320)||!plain_text(v[3],480,true)||!systems.insert(v[1]).second||systems.size()>64)return {};
