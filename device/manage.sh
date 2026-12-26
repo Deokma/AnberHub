@@ -162,6 +162,7 @@ queue|install|own)
   else
     case "$name:$url" in
       everlastingsummer.zip:https://deokma.github.io/AnberHub/download/ports/everlastingsummer.zip) ;;
+      tinybunny.zip:https://deokma.github.io/AnberHub/download/ports/tinybunny.zip) [ "$size" = 38516 ] && [ "$hash" = 5353f4c4462c52e4ae107d1195912393442da34c5f6970485ebf0827999f96c4 ] || exit 2;;
       sonicdx-muos-r11-author-preview.zip:https://github.com/Deokma/SonicDXRecomp/releases/download/r11-preview/sonicdx-muos-r11-author-preview.zip) ;;
       sonicdx-muos-r12-ui-cache-preview.zip:https://deokma.github.io/AnberHub/download/ports/sonicdx-muos-r12-ui-cache-preview.zip) [ "$size" = 2411578 ] && [ "$hash" = d5e19f7d8a5851a871d21bc0791faaab4e8eeb67197fa84a75bc2ffcaf15fad1 ] || exit 2;;
       *) exit 2;;

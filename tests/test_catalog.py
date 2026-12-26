@@ -35,7 +35,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(entries),5)
         by_id={e["id"]:e for e in entries}
         self.assertEqual(set(by_id),{"deokma:everlastingsummer","deokma:sonicdx","deokma:graveyardkeeper","deokma:tinybunny","deokma:harrypotter"})
-        for key in ("deokma:graveyardkeeper","deokma:tinybunny","deokma:harrypotter"):
+        for key in ("deokma:graveyardkeeper","deokma:harrypotter"):
             self.assertEqual(by_id[key]["url"],"")
         e=by_id["deokma:everlastingsummer"]
         raw=(Path(__file__).resolve().parents[1]/"docs/download/ports/everlastingsummer.zip").read_bytes()
@@ -52,6 +52,17 @@ class Tests(unittest.TestCase):
             self.assertIsNone(z.testzip())
             self.assertEqual(z.read("sonicdx/sonic-dx.aarch64"),(assets/"sonic-dx-r12-ui-cache.aarch64").read_bytes())
         self.assertTrue((assets/"sonicdx-muos-r12-ui-cache-source.tar.gz").is_file())
+        e=by_id["deokma:tinybunny"]
+        raw=(assets/e["package"]).read_bytes()
+        self.assertEqual(len(raw),e["size"])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),e["checksum"])
+        self.assertEqual(e["url"],"https://deokma.github.io/AnberHub/download/ports/tinybunny.zip")
+        self.assertEqual(e["kind"],"Bring your own game files")
+        with zipfile.ZipFile(assets/e["package"]) as z:
+            self.assertIsNone(z.testzip())
+            self.assertIn("Tiny Bunny.sh",z.namelist())
+            self.assertEqual([x for x in z.namelist() if x.startswith("tinybunny/game/")],["tinybunny/game/README.txt"])
+            self.assertFalse(any(x.lower().endswith((".rpa",".rpyc",".ogg",".mp3",".wav",".squashfs")) for x in z.namelist()))
 
 
 # Independent authorized-source metadata fixtures. No network or ROM payloads.

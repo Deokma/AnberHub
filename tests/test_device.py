@@ -64,6 +64,21 @@ cp "$FIXTURES/$(basename "$url")" "$out"
         self.run_script(script,"own",d,"everlastingsummer.zip",link,len(payload),hashlib.sha256(payload).hexdigest())
         self.run_script(script,"own",d,"everlastingsummer.zip","https://example.com/everlastingsummer.zip",len(payload),hashlib.sha256(payload).hexdigest(),ok=False)
 
+    def test_tinybunny_download(self):
+        import json
+        entry=next(e for e in json.loads((ROOT/"data/deokma_ports.json").read_text()) if e["id"]=="deokma:tinybunny")
+        payload=(ROOT/"docs/download/ports/tinybunny.zip").read_bytes()
+        (self.assets/"tinybunny.zip").write_bytes(payload)
+        dest=self.base/"downloads"
+        script=ROOT/"device/manage.sh"
+        args=(script,"own",dest,entry["package"],entry["url"])
+        self.run_script(*args,len(payload),"0"*64,ok=False)
+        self.run_script(*args,len(payload)+1,entry["checksum"],ok=False)
+        self.run_script(script,"own",dest,entry["package"],"https://example.com/tinybunny.zip",len(payload),entry["checksum"],ok=False)
+        self.run_script(*args,len(payload),entry["checksum"])
+        self.assertEqual((dest/"tinybunny.zip").read_bytes(),payload)
+        self.run_script(*args,len(payload),entry["checksum"])
+
     def test_sonic_update(self):
         # The real R12 binary is verified by the system sha256sum. Only the
         # deliberately synthetic R11 fixture gets a mock legacy digest.

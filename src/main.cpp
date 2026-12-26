@@ -98,7 +98,8 @@ static bool ownDownload(const Entry& e){
     static const std::regex hash("[a-f0-9]{64}"),decimal("[0-9]{1,9}");
     if(e.source!="Deokma"||!std::regex_match(e.checksum,hash)||!std::regex_match(e.size,decimal))return false;
     bool allowed=(e.package=="everlastingsummer.zip"&&e.url=="https://deokma.github.io/AnberHub/download/ports/everlastingsummer.zip") || (e.package=="sonicdx-muos-r11-author-preview.zip"&&e.url=="https://github.com/Deokma/SonicDXRecomp/releases/download/r11-preview/sonicdx-muos-r11-author-preview.zip");
-    return (allowed||sonicR12(e))&&std::stoull(e.size)>0&&std::stoull(e.size)<=104857600;
+    const bool tinyBunny=e.id=="deokma:tinybunny"&&e.package=="tinybunny.zip"&&e.url=="https://deokma.github.io/AnberHub/download/ports/tinybunny.zip"&&e.size=="38516"&&e.checksum=="5353f4c4462c52e4ae107d1195912393442da34c5f6970485ebf0827999f96c4";
+    return (allowed||tinyBunny||sonicR12(e))&&std::stoull(e.size)>0&&std::stoull(e.size)<=104857600;
 }
 struct Color{Uint8 r,g,b;};
 static constexpr Color light{235,249,255}, muted{168,205,229}, accent{155,233,255};

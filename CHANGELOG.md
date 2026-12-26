@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 - Tiny Bunny preview
+
+- Download the verified Tiny Bunny port ZIP from Deokma Ports. Bring your own game files; the archive contains no game data, audio or Ren'Py runtime. No changes to ROM source providers or authorization.
+
 ## 0.3.0 - ARM64 preview
 
 ### Library and controls

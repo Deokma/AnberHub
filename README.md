@@ -2,20 +2,20 @@
 
 Independent game library for Anbernic Linux handhelds, targeting **RG40XX H / muOS** first. A single gamepad-friendly catalog for ports, downloads, installation and updates.
 
-**[Download AnberHub 0.3.0 for ARM64](https://deokma.github.io/AnberHub/downloads/AnberHub-0.3.0-ARM64.zip)** · [SHA-256](https://deokma.github.io/AnberHub/downloads/SHA256SUMS) · [Changelog](CHANGELOG.md)
+**[Download AnberHub 0.3.1 for ARM64](https://deokma.github.io/AnberHub/downloads/AnberHub-0.3.1-ARM64.zip)** · [SHA-256](https://deokma.github.io/AnberHub/downloads/SHA256SUMS) · [Changelog](CHANGELOG.md)
 
 This independent preview targets muOS and KNULLI. The ARM64 build has been tested under QEMU. Physical RG40XX H verification is pending.
 
-Already installed? Open **Settings → Check for updates**, confirm version **0.3.0** with A and let AnberHub restart. For a fresh install, follow the [installation instructions](#install-the-preview-experimental).
+Already installed? Open **Settings → Check for updates**, confirm version **0.3.1** with A and let AnberHub restart. For a fresh install, follow the [installation instructions](#install-the-preview-experimental).
 
-### Testing 0.3.0
+### Testing 0.3.1
 
-Build with `bash tools/build-muos.sh` and package with `python3 tools/package.py --out build/test-0.3.0`. Use a separate test folder for the ZIP so the existing installation and version pointers remain intact. Keep `AnberHub.sh` and its sibling `anberhub` directory together. Unpacking a ZIP over an installation bypasses the update and rollback checks.
+Build with `bash tools/build-muos.sh` and package with `python3 tools/package.py --out build/test-0.3.1`. Use a separate test folder for the ZIP so the existing installation and version pointers remain intact. Keep `AnberHub.sh` and its sibling `anberhub` directory together. Unpacking a ZIP over an installation bypasses the update and rollback checks.
 
 - muOS and KNULLI use the same ARM64 binary. A compatible SDL2, glibc 2.34 or later and the usual shell tools are required. The ROM manager requires Python 3 and a matching emulator and core. PortMaster must already be installed for its installer or queue.
 - Use LB/RB to change ROM tabs or switch search keyboards. Select switches between covers and list. A opens file details, then A launches. Y asks before removing a file. Browsing never migrates files automatically.
 - If a package download fails, reconnect, open Downloads and use Start to resume waiting items. Select a failed package and press A to retry it from the beginning. ROMs and personal game data require re-selection from the original source.
-- Run `python3 tests/check_rom_package.py`, `python3 tests/check_rom_arm64.py` and `python3 tests/check_release_upgrade.py 70fee48 build/test-0.3.0` after packaging. The last check uses the 0.2.14 ZIP from commit `70fee48` to exercise the upgrade and rollback offline.
+- Run `python3 tests/check_rom_package.py`, `python3 tests/check_rom_arm64.py` and `python3 tests/check_release_upgrade.py 70fee48 build/test-0.3.1` after packaging. The last check uses the 0.2.14 ZIP from commit `70fee48` to exercise the upgrade and rollback offline.
 
 ## Incremental source catalogs
 
