@@ -18,6 +18,7 @@ from link_v2.packages import PackageQueue, package_from
 from link_v2.details import Details
 from link_v2.watchlist import Watchlist
 from link_v2.rom_workflow import RomWorkflow
+from link_v2.catalog_filters import groups as filter_groups, filtered as filter_entries
 RECIPE_IDS = {
     "pm:fallout1.zip", "pm:fallout2.zip", "pm:sonic.mania.zip",
     "pm:devilutionx.zip", "pm:stardewvalleymainline.zip",
@@ -63,6 +64,34 @@ class Catalog(QObject):
                    and (not query or query in e["title"].casefold())
                    and (not ready_only or e["ready"])]
         return {"items": results[:max(1, min(limit, 200))], "total": len(results)}
+
+    @Slot(str,"QVariantList","QVariantMap",result="QVariantList")
+    def filterGroups(self,source,entries,availability):
+        static=[] if source=="RomsFun" or source=="By Developer" else self.entries
+        return filter_groups(source,[*static,*entries],availability)
+
+    @Slot("QVariantList","QVariantList","QVariantMap",result="QVariantList")
+    def filterEntries(self,entries,selectedKeys,availability):
+        return filter_entries(entries,selectedKeys,availability)
+
+    @Slot(str,str,"QVariantList","QVariantMap",int,"QVariantList",result="QVariantMap")
+    def filteredCatalog(self,source,query,selectedKeys,availability,limit,extraRows):
+        query=query.strip().casefold()
+        combined=source in ("Все","All","")
+        candidates=[e for e in self.entries if
+            combined or (source=="By Developer" and e["source"]=="Deokma") or source==e["source"]]
+        if combined:
+            seen={e["id"] for e in candidates}
+            for row in extraRows:
+                if row.get("source")=="RomsFun" and row.get("id") not in seen:
+                    seen.add(row["id"]);candidates.append(row)
+        candidates=[e for e in candidates if not query or query in e.get("title","").casefold()]
+        results=filter_entries(candidates,[] if source=="By Developer" else selectedKeys,availability)
+        return {"items":results[:max(1,min(limit,200))],"total":len(results)}
+
+    @Slot(str, result="QVariantMap")
+    def entryById(self, game_id):
+        return next((dict(entry) for entry in self.entries if entry["id"] == game_id), {})
 
     @Slot("QVariantList", result="QVariantList")
     def cachedLibrary(self, ids):
@@ -185,17 +214,19 @@ def main():
                 QTest.qWait(160)
                 assert not root.property("sidebarHidden") and sidebar.width() > 200, "Sidebar did not expand"
                 # Filter switches are rendered through the same transition as the grid.
-                ready_toggle = visual_find(root.contentItem(), "readyToggle")
-                assert ready_toggle is not None
-                if root.property("readyOnly"):
-                    click(ready_toggle)
-                    QTest.qWait(120)
-                click(ready_toggle)
-                QTest.qWait(160)
-                assert root.property("readyOnly"), "Ready to Run filter did not apply"
-                click(ready_toggle)
-                QTest.qWait(160)
-                assert not root.property("readyOnly"), "Ready to Run filter did not restore"
+                def toggle_ready_filter():
+                    filter_button=visual_find(root.contentItem(),"catalogFilterButton")
+                    assert filter_button is not None and filter_button.isVisible()
+                    click(filter_button)
+                    option=visual_find(root.contentItem(),"catalogFilter_status|PortMaster|ready to run")
+                    assert option is not None and option.isVisible()
+                    click(option)
+                    click(filter_button)
+                    QTest.qWait(450)
+                toggle_ready_filter()
+                keys=root.property("catalogFilterKeys");assert "status|PortMaster|ready to run" in (keys.toVariant() if hasattr(keys,"toVariant") else keys)
+                toggle_ready_filter()
+                keys=root.property("catalogFilterKeys");assert not (keys.toVariant() if hasattr(keys,"toVariant") else keys)
                 badge = visual_find(root.contentItem(), "downloadBadge")
                 assert badge is not None and not badge.isVisible(), "Zero-count badge should be hidden"
 
@@ -360,8 +391,7 @@ def main():
                 # Reproduce the reported sparse eight-column search result.
                 selector = visual_find(root.contentItem(), "gridMode_8")
                 click(selector); QTest.qWait(160)
-                ready_toggle = visual_find(root.contentItem(), "readyToggle")
-                click(ready_toggle); QTest.qWait(160)
+                toggle_ready_filter()
                 search = visual_find(root.contentItem(), "marketSearch")
                 assert search is not None
                 search.setProperty("text", "orb")
@@ -376,7 +406,7 @@ def main():
                     path = args.screenshot.with_name(args.screenshot.stem + "-sparse" + args.screenshot.suffix)
                     assert root.grabWindow().save(str(path))
                 search.setProperty("text", "")
-                click(ready_toggle); QTest.qWait(160)
+                toggle_ready_filter()
                 selector4 = visual_find(root.contentItem(), "gridMode_4")
                 click(selector4); QTest.qWait(220)
                 point = selector4.mapToScene(QPointF(selector4.width()/2, selector4.height()/2)).toPoint()
@@ -567,24 +597,22 @@ def main():
                     click(visual_find(root.contentItem(),"queueRemove_0"))
                     assert root.property("queuedCount")==remaining, "Queue remove control failed"
                 assert not badge.isVisible(), "Badge shown when queue empty"
-                # Render all Bridge proposals and test real navigation to port details.
+                # Dynamic Bridge starts empty; inject a synthetic matched row only
+                # in self-test, never read the user's actual installed games.
                 root.setProperty("page","steam");QTest.qWait(400)
-                bridge_original=root.property("bridgeLayout")
-                bridge_page=visual_find(root.contentItem(),"bridgePage")
-                for style, name in (("classic","bridgeDetailClassic_0"),("library","bridgeDetailLibrary_0"),("guided","bridgeDetailGuided_0")):
-                    root.setProperty("bridgeLayout",style)
-                    scroll_view.property("contentItem").setProperty("contentY",0.0)
-                    QTest.mouseMove(root,QPoint(240,90));QTest.qWait(350)
-                    btn=visual_find(root.contentItem(),name)
-                    assert bridge_page.isVisible() and btn is not None and btn.isVisible(), f"Bridge {style} missing card"
-                    if args.screenshot:
-                        assert root.grabWindow().save(str(args.screenshot.with_name("link-bridge-"+style+".png")))
-                    click(btn)
-                    assert root.property("page")=="port" and root.property("returnPage")=="steam", f"Bridge {style} navigation failed"
-                    click(visual_find(root.contentItem(),"portBackButton"))
-                    assert root.property("page")=="steam"
-                root.setProperty("bridgeLayout",bridge_original)
-                print("Link 2.0 UI smoke test passed (catalog, navigation, details, queue, download layouts, Bridge layouts)")
+                assert visual_find(root.contentItem(),"bridgePage").isVisible()
+                assert visual_find(root.contentItem(),"bridgeDetailLibrary_0") is None
+                fixture=next(dict(e) for e in backend.entries if e["id"]=="pm:fallout2.zip")
+                fixture.update(catalogId=fixture["id"],originalTitle="Fallout 2 fixture",store="Steam",matchState="candidate",matchReason="Fixture only",installed=True,appId="38410")
+                services._receive_bridge(dict(items=[fixture],installedCounts={"Steam":1,"GOG":0},compatibleCounts={"Steam":1,"GOG":0},ownedState="not_requested"))
+                QTest.qWait(350)
+                btn=visual_find(root.contentItem(),"bridgeDetailLibrary_0")
+                assert btn is not None and btn.isVisible(), "Dynamic Bridge result missing"
+                click(btn)
+                assert root.property("page")=="port" and root.property("returnPage")=="steam"
+                click(visual_find(root.contentItem(),"portBackButton"))
+                assert root.property("page")=="steam"
+                print("Link UI smoke test passed (catalog, navigation, details, queue, dynamic Bridge)")
                 app.exit(0)
             except Exception as exc:
                 print(f"UI smoke test failed: {exc}", file=sys.stderr)

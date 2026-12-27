@@ -18,6 +18,7 @@ from link import store_discovery, transport
 from link.recipes import RECIPES
 from link_v2.romsfun import get_platforms, get_games
 from link_v2.connectivity import Connectivity
+from link_v2 import rom_inventory, sftp_device, installed_metadata
 
 COVER = re.compile(r"https://raw\.githubusercontent\.com/PortsMaster/PortMaster-(?:New|Releases)/refs/heads/main/ports/[A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+\.(?:png|jpe?g|webp)", re.I)
 MAX_ENTRIES = 4096
@@ -70,13 +71,23 @@ def catalog_index(entries):
     for entry in entries:
         for token in {key(entry["title"]), key(Path(entry["package"]).stem)} - {""}:
             index.setdefault(token, set()).add(entry["id"])
+        package=entry.get("package","")
+        if (entry.get("source")=="PortMaster" and isinstance(package,str) and
+                re.fullmatch(r"[A-Za-z0-9._+-]{1,120}\.zip",package) and
+                entry.get("id")=="pm:"+package.casefold()):
+            index.setdefault("@pm:"+package.casefold(),set()).add(entry["id"])
     by_id = {entry["id"]: entry for entry in entries}
     return {k: by_id[next(iter(v))] for k, v in index.items() if len(v) == 1}
 
 
-def record(name, location, index):
+def record(name, location, index, header=b""):
     title = name[:-3]
-    matched = index.get(key(title))
+    # PortMaster declares the exact package in the launcher's metadata. Prefer
+    # a validated official marker over ambiguous normalized title/filename
+    # matches (e.g. Stardew Valley mainline vs Compatibility).
+    markers=re.findall(rb"(?m)^[ \t]*#[ \t]*PORTMASTER:[ \t]*([A-Za-z0-9._+-]{1,120}\.zip)(?:[ \t]*,|[ \t]*\r?$)",header)
+    declared={m.decode("ascii").casefold() for m in markers}
+    matched=(index.get("@pm:"+next(iter(declared))) if len(declared)==1 else None) if declared else index.get(key(title))
     result = dict(matched) if matched else {
         "title": title, "source": "Local", "art": "", "color": "#375b67",
         "bridge": False, "package": "", "kind": "Installed launcher", "size": "-",
@@ -84,7 +95,8 @@ def record(name, location, index):
     }
     result["catalogId"] = result.get("id", "")
     result["id"] = "installed:" + hashlib.sha256(location.encode("utf-8")).hexdigest()[:24]
-    result.update(demoSize="-", updateAvailable=False, location=location)
+    result.pop("sizeBytes",None)
+    result.update(size="-", demoSize="-", installedSizeKnown=False, updateAvailable=False, location=location, recordType="port", status="Launcher found", ready=False, downloadable=False)
     return result
 
 
@@ -93,6 +105,7 @@ def sd_inventory(selected, entries):
     if not store_discovery._plain(root, True):
         raise ValueError("Select a real local folder or SD-card mount")
     roots = []
+    roms = None
     if root.name.casefold() == "ports":
         roots.append(root)
     else:
@@ -104,10 +117,8 @@ def sd_inventory(selected, entries):
         direct = child(root, "ports")
         roms = root if root.name.casefold()=="roms" else child(root, "roms")
         nested = child(roms, "ports") if roms else None
-        roots = [p for p in (direct, nested) if p is not None]
-    if not roots:
-        if root.name.casefold()=="roms" or ('roms' in locals() and roms is not None):
-            return []  # ROM-only storage is valid even without PortMaster
+        roots = list(dict.fromkeys(p for p in (direct,nested) if p is not None))
+    if not roots and roms is None:
         raise ValueError("No Ports or ROMS directory found")
     index = catalog_index(entries)
     result = []
@@ -120,49 +131,68 @@ def sd_inventory(selected, entries):
             with path.open("rb") as stream:
                 header = stream.read(192)
             if shell_launcher(path.name, header):
-                result.append(record(path.name, str(path), index))
+                row=record(path.name,str(path),index,header=header)
+                installed_metadata.sd_port(row,ports,path.name,header,artwork=len(result)<16)
+                result.append(row)
             if len(result) > MAX_RECORDS:
                 raise ValueError("Too many installed launchers")
+    if roms is not None:
+        result.extend(rom_inventory.sd_inventory(roms))
     return sorted(result, key=lambda x: x["title"].casefold())
+
+
+def _remote_ports(client,roots,entries):
+    index=catalog_index(entries)
+    result=[]
+    for ports in dict.fromkeys(roots):
+        listing=[]
+        for i,entry in enumerate(client.listdir_iter(ports,read_aheads=1)):
+            if i>=MAX_ENTRIES:
+                raise ValueError("Port directory exceeds inventory limit")
+            listing.append(entry)
+        for entry in listing:
+            name=entry.filename
+            if (not stat.S_ISREG(entry.st_mode) or not name.lower().endswith(".sh") or
+                    name.startswith(".") or any(c in name for c in "/\\:") or name in (".","..")):
+                continue
+            path=posixpath.join(ports,name)
+            if not stat.S_ISREG(client.lstat(path).st_mode):
+                continue
+            with client.open(path,"rb") as stream:
+                header=stream.read(192)
+            if shell_launcher(name,header):
+                row=record(name,path,index,header=header)
+                installed_metadata.sftp_port(client,row,ports,name,header,artwork=len(result)<16)
+                result.append(row)
+            if len(result)>MAX_RECORDS:
+                raise ValueError("Too many installed launchers")
+    return result
 
 
 def remote_inventory(client, storage, entries):
     if storage not in transport.STORAGE:
         raise ValueError("Invalid storage selection")
-    root = transport._directory(client, "/", storage)
+    root=transport._directory(client,"/",storage)
     if root is None:
         raise ValueError("Selected storage is not mounted")
-    roms = transport._directory(client, root, "ROMS")
-    roots = [transport._directory(client, base, "Ports") for base in (root, roms) if base]
-    roots = [p for p in roots if p]
-    if not roots:
-        if roms:return []
+    roms=transport._directory(client,root,"ROMS")
+    roots=[transport._directory(client,base,"Ports") for base in (root,roms) if base]
+    roots=[p for p in roots if p]
+    if not roots and roms is None:
         raise ValueError("No Ports or ROMS directory on this storage")
-    index = catalog_index(entries)
-    result = []
-    for ports in roots:
-        # Finish the directory stream before issuing another SFTP request.
-        listing = []
-        for i, entry in enumerate(client.listdir_iter(ports, read_aheads=1)):
-            if i >= MAX_ENTRIES:
-                raise ValueError("Port directory exceeds inventory limit")
-            listing.append(entry)
-        for entry in listing:
-            name = entry.filename
-            if (not stat.S_ISREG(entry.st_mode) or not name.lower().endswith(".sh") or
-                    name.startswith(".") or any(c in name for c in "/\\:") or name in (".", "..")):
-                continue
-            path = posixpath.join(ports, name)
-            if not stat.S_ISREG(client.lstat(path).st_mode):
-                continue
-            with client.open(path, "rb") as stream:
-                header = stream.read(192)
-            if shell_launcher(name, header):
-                result.append(record(name, path, index))
-            if len(result) > MAX_RECORDS:
-                raise ValueError("Too many installed launchers")
-    return sorted(result, key=lambda x: x["title"].casefold())
+    result=_remote_ports(client,roots,entries)
+    if roms is not None:
+        result.extend(rom_inventory.remote_inventory(client,roms))
+    return sorted(result,key=lambda x:x["title"].casefold())
 
+
+def knulli_inventory(client,entries):
+    """Fixed KNULLI userdata ROM root; never inspect unrelated system data."""
+    roms=sftp_device.knulli_rom_root(client)
+    ports=transport._directory(client,roms,"ports")
+    result=_remote_ports(client,[ports] if ports else [],entries)
+    result.extend(rom_inventory.remote_inventory(client,roms))
+    return sorted(result,key=lambda x:x["title"].casefold())
 
 def bridge_scan(discover=store_discovery.discover):
     result = {}
@@ -185,6 +215,8 @@ class Services(QObject):
     _romsfunDone = Signal(object)
     libraryChanged = Signal()
     deviceChanged = Signal()
+    deviceProgressChanged = Signal()
+    _deviceProgress = Signal(str,int,int)
     fingerprintRequested = Signal(str, str)
     error = Signal(str)
     _bridgeDone = Signal(object)
@@ -214,9 +246,13 @@ class Services(QObject):
         self._romsfun_cache = OrderedDict()
         self._romsfunDone.connect(self._receive_romsfun)
         self._bridge = {}
+        self._bridge_owned = None
         self._bridge_state = "idle"
         self._library = []
         self._device_state = "offline"
+        self._device_refreshing = False
+        self._device_progress={"label":"","done":0,"total":0}
+        self._deviceProgress.connect(self._receive_device_progress)
         self._device_label = ""
         self._device_target = {}
         self._trust_event = None
@@ -244,6 +280,16 @@ class Services(QObject):
     @Property("QVariantList", notify=romsfunContentChanged)
     def romsfunGames(self):
         return self._romsfun_games
+
+    @Property("QVariantList",notify=romsfunContentChanged)
+    def romsfunObservedGames(self):
+        rows={}
+        for _,content in self._romsfun_cache.values():
+            for game in content[0]:
+                if game.get("id"):rows[game["id"]]=game
+        for game in self._romsfun_games:
+            if game.get("id"):rows[game["id"]]=game
+        return list(rows.values())
 
     @Property(str, notify=romsfunContentChanged)
     def romsfunSelected(self):
@@ -420,6 +466,16 @@ class Services(QObject):
     def deviceTarget(self):
         return self._device_target
 
+    @Property("QVariantMap",notify=deviceProgressChanged)
+    def deviceProgress(self):
+        return self._device_progress
+
+    @Slot(str,int,int)
+    def _receive_device_progress(self,label,done,total):
+        if self._device_state!="busy":return
+        self._device_progress={"label":label,"done":max(0,done),"total":max(0,total)}
+        self.deviceProgressChanged.emit()
+
     def _thread(self, category, fn, signal):
         def work():
             try:
@@ -428,31 +484,111 @@ class Services(QObject):
                 self._failed.emit(category, str(exc)[:300])
         threading.Thread(target=work, daemon=True).start()
 
+    def _begin_bridge(self):
+        if self._bridge_state == "busy":
+            return False
+        self._bridge_state = "busy"
+        self.bridgeChanged.emit()
+        return True
+
     @Slot()
     def scanBridge(self):
+        if self._preview or not self._begin_bridge():
+            return
+        from link_v2.steam_bridge import scan
+        self._thread("bridge", lambda: (scan(self.entries, owned_games=self._bridge_owned), self._bridge_owned), self._bridgeDone)
+
+    @Slot(result=str)
+    def localSteamId(self):
+        if self._preview:return ""
+        from link_v2.steam_bridge import local_steam_id
+        return local_steam_id()
+
+    @Slot(str,result=bool)
+    def validPublicSteamProfile(self,value):
+        from link_v2.steam_bridge import public_profile
+        return public_profile(value) is not None
+
+    @Slot(str,bool)
+    def scanPublicBridge(self, profile, consent):
+        if self._preview or not consent or not self._begin_bridge():return
+        from link_v2.steam_bridge import fetch_public_games,scan
+        def read():
+            listed=fetch_public_games(profile,consent)
+            return scan(self.entries,owned_games=listed),listed
+        self._thread("bridge",read,self._bridgeDone)
+
+    @Slot(str, str, bool)
+    def scanOwnedBridge(self, steam_id, api_key, consent):
+        if self._preview or not consent or not self._begin_bridge():
+            return
+        from link_v2.steam_bridge import fetch_owned_games, scan
+        def read():
+            owned = fetch_owned_games(steam_id.strip(), api_key.strip(), consent)
+            return scan(self.entries, owned_games=owned), owned
+        self._thread("bridge", read, self._bridgeDone)
+
+    @Slot()
+    def clearBridgeAccount(self):
         if self._bridge_state == "busy":
             return
-        self._bridge_state = "busy"
-        self._bridge = {}
-        self.bridgeChanged.emit()
-        self._thread("bridge", bridge_scan, self._bridgeDone)
+        self._bridge_owned = None
+        self.scanBridge()
 
     @Slot(object)
     def _receive_bridge(self, result):
-        self._bridge = result
+        if isinstance(result, tuple):
+            self._bridge, self._bridge_owned = result
+        else:
+            self._bridge = result
         self._bridge_state = "complete"
         self.bridgeChanged.emit()
 
-    def _begin_device(self):
+    def _begin_device(self, refresh=False):
         if self._device_state == "busy":
             return False
+        self._device_refreshing=bool(refresh)
         self._device_state = "busy"
-        self._device_label = ""
-        self._device_target = {}
-        self._library = []
+        self._receive_device_progress("Обновление библиотеки" if refresh else "Подключение устройства",0,0)
+        if not refresh:
+            self._device_label = ""
+            self._device_target = {}
+            self._library = []
+            self.libraryChanged.emit()
         self.deviceChanged.emit()
-        self.libraryChanged.emit()
         return True
+
+    @Slot()
+    def refreshDevice(self):
+        target=dict(self._device_target)
+        kind=target.get("kind")
+        if self._preview or kind not in {"adb","sd"} or not self._begin_device(refresh=True):
+            return
+        if kind=="adb":
+            from link_v2.adb_device import scan
+            self._thread("device",lambda:scan(self.entries,serial=target["serial"],progress=self._deviceProgress.emit),self._libraryDone)
+        else:
+            url=QUrl(target["path"])
+            if not url.isLocalFile():
+                self._receive_failure("device","Invalid SD storage")
+                return
+            root=url.toLocalFile()
+            self._thread("device",lambda:(sd_inventory(root,self.entries),"SD: "+root,target),self._libraryDone)
+
+    @Slot(str)
+    def refreshNetwork(self,password):
+        target=dict(self._device_target)
+        if target.get("kind") not in {"wifi","knulli_wifi"} or not password or self._preview:
+            return
+        self._scan_wifi_profile(target["host"],int(target["port"]),password,
+            target.get("firmware","muos"),target.get("username","muos"),target["storage"],refresh=True)
+
+    @Slot()
+    def scanUSB(self):
+        if self._preview or not self._begin_device():
+            return
+        from link_v2.adb_device import scan
+        self._thread("device", lambda: scan(self.entries,progress=self._deviceProgress.emit), self._libraryDone)
 
     @Slot(QUrl)
     def scanSD(self, url):
@@ -463,24 +599,49 @@ class Services(QObject):
 
     @Slot(str, int, str, str)
     def scanWiFi(self, host, port, password, storage):
-        if not self._begin_device():
+        self.scanNetwork(host,port,password,"muos",storage)
+
+    @Slot(str, int, str, str, str)
+    def scanNetwork(self,host,port,password,firmware,storage):
+        username="root" if firmware=="knulli" else "muos"
+        self.scanWiFiProfile(host,port,password,firmware,username,storage)
+
+    @Slot(str, int, str, str, str, str)
+    def scanWiFiProfile(self,host,port,password,firmware,username,storage):
+        self._scan_wifi_profile(host,port,password,firmware,username,storage)
+
+    def _scan_wifi_profile(self,host,port,password,firmware,username,storage,refresh=False):
+        if not self._begin_device(refresh=refresh):
             return
         def read():
+            if firmware not in ("muos","knulli"):
+                raise ValueError("Unsupported network firmware")
+            if firmware=="muos" and storage not in transport.STORAGE:
+                raise ValueError("Invalid muOS storage selection")
+            if firmware=="knulli" and storage.casefold().strip("/")!="userdata":
+                raise ValueError("KNULLI uses the userdata ROM storage")
             def approve(addr, fp):
-                self._trust_event = threading.Event()
-                self._trust_result = False
-                self.fingerprintRequested.emit(addr, fp)
-                approved = self._trust_event.wait(90) and self._trust_result
-                self._trust_event = None
+                self._trust_event=threading.Event()
+                self._trust_result=False
+                self.fingerprintRequested.emit(addr,fp)
+                approved=self._trust_event.wait(90) and self._trust_result
+                self._trust_event=None
                 return approved
-            connection, client = transport.connect(host.strip(), port, password, approve)
+            self._deviceProgress.emit("Подключение по Wi-Fi",0,0)
+            connection,client=sftp_device.connect(host.strip(),port,password,approve,firmware,username)
             try:
-                return remote_inventory(client, storage, self.entries), host.strip() + " / " + storage, {"kind":"wifi","host":host.strip(),"port":port,"storage":storage}
+                self._deviceProgress.emit("Чтение игр и метаданных",0,0)
+                if firmware=="knulli":
+                    version=sftp_device.knulli_identity(client)
+                    result=knulli_inventory(client,self.entries)
+                    target={"kind":"knulli_wifi","host":host.strip(),"port":port,"storage":"userdata",
+                            "firmware":"knulli","username":username,"version":version,"readOnly":True}
+                    return result,"KNULLI "+version+" / "+host.strip(),target
+                return remote_inventory(client,storage,self.entries),host.strip()+" / "+storage,{"kind":"wifi","host":host.strip(),"port":port,"storage":storage,"firmware":"muos","username":"muos"}
             finally:
                 client.close()
                 connection.close()
-        self._thread("device", read, self._libraryDone)
-
+        self._thread("device",read,self._libraryDone)
     @Slot(bool)
     def approveFingerprint(self, approved):
         if self._trust_event is not None:
@@ -489,10 +650,15 @@ class Services(QObject):
 
     @Slot(object)
     def _receive_library(self, result):
-        self._library, self._device_label = result[:2]
+        rows, self._device_label = result[:2]
+        changed=rows!=self._library
+        if changed:
+            self._library=rows
         self._device_target = result[2] if len(result)>2 else {}
         self._device_state = "scanned"
-        self.libraryChanged.emit()
+        self._device_refreshing = False
+        if changed:
+            self.libraryChanged.emit()
         self.deviceChanged.emit()
 
     @Slot(str, str)
@@ -501,9 +667,13 @@ class Services(QObject):
             self._bridge_state = "error"
             self.bridgeChanged.emit()
         else:
-            self._device_state = "offline"
-            self._device_label = ""
-            self._device_target = {}
+            if self._device_refreshing and self._device_target:
+                self._device_state = "stale"
+            else:
+                self._device_state = "offline"
+                self._device_label = ""
+                self._device_target = {}
+            self._device_refreshing=False
             self.deviceChanged.emit()
         self.error.emit(message)
 
@@ -512,6 +682,7 @@ class Services(QObject):
         if self._device_state == "busy":
             return
         self._device_state = "offline"
+        self._device_refreshing = False
         self._device_label = ""
         self._device_target = {}
         self._library = []

@@ -20,14 +20,29 @@ ApplicationWindow {
     property string bannerTexture: "mixed-spaced"
     property string portDetailsLayout: "merged"
     property string downloadsLayout: "artwork"
-    property string bridgeLayout: "library"
     property string libraryLayout: "table"
     property string portraitLayout: "cinematic" // selected portrait presentation
     property string portraitDetailLayout: portraitLayout
     function portraitSource(sourceName) { return sourceName==="OldBits" || sourceName==="RomsFun" }
+    function isInstalled(game) { return !!game.id && services.library.some(g=>g.catalogId===game.id) }
+    function isQueued(game) { return !!game.id && !win.isInstalled(game) && (services.deviceTarget.queuedPackageIds || []).includes(game.id) }
+    function romSourceStatus() {
+        if(details.state==="busy")return "Проверяем сайт…"
+        switch(details.data.sourceAvailability || "unknown"){
+        case "available":return "Образ доступен на сайте"
+        case "unavailable":return "Образ недоступен на сайте"
+        default:return "Наличие образа не подтверждено"
+        }
+    }
     function sourceStatus(game,compact) {
+        if(win.isInstalled(game)) return services.deviceState==="scanned" ? "На консоли" : "На консоли · снимок"
         const status=String(game.status || "").toLowerCase()
-        if(game.source==="RomsFun") return compact ? "Каталог" : "Метаданные"
+        if(game.source==="RomsFun") {
+            const state=details.availabilityById[game.id] || "unknown"
+            if(state==="unknown" && details.availabilityPendingIds.includes(game.id))return compact?"Проверяем…":"Проверяем наличие…"
+            if(state==="unknown" && details.availabilityInspectedIds.includes(game.id))return compact?"Не подтверждено":"Наличие не подтверждено"
+            return state==="available"?(compact?"Сайт: доступен":"Доступен на сайте"):state==="unavailable"?(compact?"Недоступен":"Недоступен на сайте"):(compact?"Не проверен":"Наличие не проверено")
+        }
         if(status==="available") {
             if(game.source==="OldBits") return compact ? "Вышел" : "Вышел в OldBits Hub"
             if(!game.downloadable) return compact ? "В каталоге" : "Доступен у источника"
@@ -39,6 +54,8 @@ ApplicationWindow {
         return game.status || "Неизвестно"
     }
     function statusColor(game) {
+        if(win.isInstalled(game)) return win.accent
+        if(game.source==="RomsFun") { const state=details.availabilityById[game.id] || "unknown";return state==="available"?win.accent:state==="unavailable"?"#d5b989":win.muted }
         const status=String(game.status || "").toLowerCase()
         return status==="available" && (game.downloadable || game.source==="OldBits") ? win.accent : status==="early access" ? "#d5b989" : win.muted
     }
@@ -56,6 +73,7 @@ ApplicationWindow {
         providerWarning.open()
     }
     function transferIcon() {
+        if(selectedConsoleInstalled) return "icons/check-active.svg"
         if(selectedInstalling) return "icons/download-active.svg"
         switch(selectedJobState) {
         case "complete":return "icons/check-active.svg"
@@ -82,6 +100,25 @@ ApplicationWindow {
     property string source: "Все"
     property string query: ""
     property bool readyOnly: false
+    property var filterSelections: ({})
+    property var pendingFilterSelections: null
+    readonly property var catalogFilterKeys: filterSelections[source] || []
+    function filterMenuGroups() {
+        const entries=source==="RomsFun" ? services.romsfunObservedGames : source==="Отслеживаемые" ? watchlist.entries.concat(services.romsfunObservedGames) : services.romsfunObservedGames
+        return backend.filterGroups(source,entries,details.availabilityById)
+    }
+    function queueCatalogFilters(keys) {
+        const next=Object.assign({},pendingFilterSelections || filterSelections)
+        next[source]=keys.slice()
+        pendingFilterSelections=next
+        if(!gridTween.running || gridTransitionPhase!=="out"){
+            pendingGridMode=gridMode; pendingReadyOnly=false; pendingSource=source
+            gridTween.restart()
+        }
+        // Request only the normal first catalog page if the combined view
+        // selects RomsFun and no page has been visited yet.
+        if(source==="Все" && keys.some(k=>k.includes("|RomsFun|")) && !services.romsfunHasCommittedPage && services.romsfunState!=="busy" && !catalogNetwork.offline)services.checkRomsfun()
+    }
     readonly property int catalogPageSize: 40
     property int limit: catalogPageSize
     function catalogCountLabel(n) { const tens=n%100; const units=n%10; return n + (tens>=11 && tens<=14 ? " позиций" : units===1 ? " позиция" : units>=2 && units<=4 ? " позиции" : " позиций") }
@@ -110,6 +147,7 @@ ApplicationWindow {
             if(win.readyOnly!==win.pendingReadyOnly || win.source!==win.pendingSource) win.limit=win.catalogPageSize
             win.gridMode=win.pendingGridMode
             win.readyOnly=win.pendingReadyOnly
+            if(win.pendingFilterSelections!==null){win.filterSelections=win.pendingFilterSelections;win.pendingFilterSelections=null;win.limit=win.catalogPageSize}
             win.source=win.pendingSource
             if(win.source==="RomsFun" && !win.catalogNetwork.offline && (services.romsfunState==="idle" || services.romsfunState==="unavailable" || services.romsfunState==="blocked")) services.checkRomsfun()
         } }
@@ -127,7 +165,8 @@ ApplicationWindow {
         for(let i=0;i<queue.count;i++) if(queue.get(i).gameState==="queued" || queue.get(i).gameState==="downloading") n++
         return n
     }
-    readonly property int displayedQueueCount: Math.max(0,queuedCount-(queueFlight.inTransit?1:0))
+    readonly property int devicePendingCount:packages.deviceJobs.filter(x=>x.state==="queued" || x.state==="running").length
+    readonly property int displayedQueueCount: Math.max(0,queuedCount-(queueFlight.inTransit?1:0))+devicePendingCount
     property int queueRevision: 0
     readonly property int activeTransferCount: {
         const revision=queueRevision
@@ -139,13 +178,32 @@ ApplicationWindow {
     readonly property bool selectedCached: !!selected.id && packages.cachedIds.includes(selected.id)
     readonly property bool selectedInstalling: packages.installing && installConfirm.ids.includes(selected.id)
     readonly property bool selectedConsoleInstalled: !!selected.id && services.library.some(g=>g.catalogId===selected.id)
+    readonly property var selectedInstalledRecord: services.library.find(g=>g.catalogId===selected.id) || ({})
     readonly property string selectedJobState: { const revision=queueRevision; return selectedCached ? "complete" : selectedJobIndex>=0 ? queue.get(selectedJobIndex).gameState : "" }
     readonly property int selectedJobProgress: { const revision=queueRevision; return selectedCached ? 100 : selectedJobIndex>=0 ? queue.get(selectedJobIndex).gameProgress : 0 }
     readonly property var catalogNetwork: services.connectivity
     property bool romsfunReconnectPending: false
-    Component.onCompleted: if(catalogNetwork) catalogNetwork.setActive(page==="market")
+    function scheduleRomsfunAvailability() {
+        if(page==="market" && source==="RomsFun" && services.romsfunState==="complete" &&
+              services.romsfunHasCommittedPage && services.romsfunGames.length && !catalogNetwork.offline && !services.preview) {
+            rfAvailabilityTimer.restart()
+        } else {
+            rfAvailabilityTimer.stop()
+            details.leaveAvailabilityPage()
+        }
+    }
+    Timer {
+        id:rfAvailabilityTimer; interval:400; repeat:false
+        onTriggered:if(win.page==="market" && win.source==="RomsFun" && services.romsfunState==="complete" && !win.catalogNetwork.offline && !services.preview)details.ensureAvailabilityPage(services.romsfunGames.slice(0,12))
+    }
+    onSourceChanged:scheduleRomsfunAvailability()
+    Component.onCompleted: {
+        if(catalogNetwork)catalogNetwork.setActive(page==="market")
+        scheduleRomsfunAvailability()
+    }
     Connections {
         target: win.catalogNetwork
+        function onChanged() { if(win.catalogNetwork.offline)win.scheduleRomsfunAvailability() }
         function onReloaded() {
             if(win.page==="market" && win.source==="RomsFun") {
                 if(services.romsfunState==="busy")
@@ -158,6 +216,7 @@ ApplicationWindow {
     Connections {
         target: services
         function onRomsfunChanged() {
+            win.scheduleRomsfunAvailability()
             if(win.romsfunReconnectPending && services.romsfunState!=="busy") {
                 win.romsfunReconnectPending=false
                 if(services.romsfunState!=="complete" && win.source==="RomsFun" &&
@@ -166,10 +225,10 @@ ApplicationWindow {
             }
         }
     }
-    property var result: source==="RomsFun" ? romsfunResult() : source==="Отслеживаемые" ? watchlistResult() : backend.catalog(source, query, readyOnly, limit)
+    property var result: source==="RomsFun" ? romsfunResult() : source==="Отслеживаемые" ? watchlistResult() : (readyOnly && !catalogFilterKeys.length ? backend.catalog(source,query,true,limit) : backend.filteredCatalog(source,query,catalogFilterKeys,details.availabilityById,limit,source==="Все" ? services.romsfunObservedGames : []))
     function watchlistResult() {
         let q=query.trim().toLowerCase()
-        let rows=watchlist.entries.filter(g=>(!q || g.title.toLowerCase().includes(q)) && (!readyOnly || g.ready))
+        let rows=backend.filterEntries(watchlist.entries.filter(g=>(!q || g.title.toLowerCase().includes(q)) && (!readyOnly || g.ready)),catalogFilterKeys,details.availabilityById)
         return {items:rows.slice(0,limit),total:rows.length}
     }
     function romsfunCountLabel() {
@@ -177,26 +236,28 @@ ApplicationWindow {
         let first=services.romsfunStart, last=services.romsfunEnd, total=services.romsfunTotal
         let range=first>=0 && last>=0 ? (first===last ? String(first) : first+"–"+last) : String(services.romsfunGames.length)+" на странице"
         if(total>=0) range += " из "+ total
-        if(query.trim()) range=win.result.total+" найдено · "+range
+        if(query.trim() || catalogFilterKeys.length) range=win.result.total+" найдено · "+range
         return range
     }
     function romsfunResult() {
         let q=query.trim().toLowerCase()
-        let rows=services.romsfunGames.filter(g=>!q || g.title.toLowerCase().includes(q))
+        let rows=backend.filterEntries(services.romsfunGames.filter(g=>!q || g.title.toLowerCase().includes(q)),catalogFilterKeys,details.availabilityById)
         return {items:rows.slice(0,limit),total:rows.length}
     }
     property var selected: ({})
+    property var localSelected: ({})
     property string returnPage: "market"
     property real returnScroll: 0
-    readonly property string activePage: page === "port" ? returnPage : page
+    readonly property string activePage: (page==="port" || page==="local") ? returnPage : page
     property bool sidebarHidden: false
-    readonly property bool canHideSidebar: page === "market" || page === "library" || page === "port"
+    readonly property bool canHideSidebar: page==="market" || page==="library" || page==="port" || page==="local"
     property real sidebarWidth: canHideSidebar && sidebarHidden ? 0 : 218
     Behavior on sidebarWidth { NumberAnimation { duration: 270; easing.type: Easing.InOutCubic } }
     Settings { category: "interface"; property alias menuHidden: win.sidebarHidden }
     Shortcut { sequence: "Ctrl+B"; enabled: win.canHideSidebar; onActivated: win.sidebarHidden=!win.sidebarHidden }
     onPageChanged: {
         if(catalogNetwork) catalogNetwork.setActive(page==="market")
+        scheduleRomsfunAvailability()
         Qt.callLater(function() { if(scroll && scroll.contentItem) scroll.contentItem.contentY=0 })
         pageTween.restart()
     }
@@ -218,18 +279,39 @@ ApplicationWindow {
     property var descriptions: ({"port":"","device":"Подключение и обслуживание вашей консоли", "library":"Игры и пакеты на консоли и ПК", "market":"Откройте новые игры для своей консоли", "downloads":"От загрузки до установки — в одном месте","steam":"Перенос оригинальных файлов из игр, которыми вы владеете","settings":"Настройте приложение под себя"})
 
     ListModel { id: queue }
-    function demoMessage(message) { notice.text = message; notice.open() }
-    function openGame(game) {
+    function demoMessage(message,detail) { notice.text = message; notice.detail=detail || ""; notice.open() }
+    property var selectedBridgeRow: ({})
+    function openGame(game, bridgeRow) {
+        selectedBridgeRow=bridgeRow || ({})
         returnPage = page
         returnScroll = scroll.contentItem.contentY
         selected = game
         page = "port"
     }
+    function openLibraryGame(game) {
+        if(game.pcCached || services.preview) { openGame(game); return }
+        if(game.catalogId) {
+            const entry=Object.assign({},backend.entryById(game.catalogId))
+            if(entry.id) { if(game.art)entry.art=game.art; openGame(entry); return }
+        }
+        returnPage=page
+        returnScroll=scroll.contentItem.contentY
+        localSelected=Object.assign({},game)
+        page="local"
+    }
+    function libraryStatus(game) {
+        if(game.pcCached) return win.isInstalled(game) ? "На ПК и на консоли" : win.isQueued(game) ? "В очереди PortMaster" : "Скачано на ПК"
+        if(services.preview) return game.updateAvailable?"Доступно обновление":"Установлено"
+        if(game.updateState==="current")return "Версия актуальна"
+        if(game.updateState==="update_available")return "Есть обновление"
+        if(game.recordType==="port" && game.updateState)return "Версия не подтверждена"
+        return game.recordType==="rom" || game.romFile || game.kind==="ROM" || game.isRom ? "ROM найден" : "Лаунчер найден"
+    }
     function backFromPort() {
         page = returnPage
         Qt.callLater(function() { scroll.contentItem.contentY=returnScroll })
     }
-    Shortcut { sequence: "Alt+Left"; enabled: win.page==="port"; onActivated: win.backFromPort() }
+    Shortcut { sequence: "Alt+Left"; enabled:win.page==="port" || win.page==="local"; onActivated:win.backFromPort() }
     function queueIndex(gameId) {
         if(!gameId) return -1
         for(let i=0;i<queue.count;i++) if(queue.get(i).gameId===gameId) return i
@@ -268,23 +350,76 @@ ApplicationWindow {
         }
     }
 
+    function canRemoveGame(game) {
+        return win.usbStageSupported && !!game.id && ["rom","port"].includes(game.recordType) &&
+               services.library.some(g=>g.id===game.id) && !packages.cacheBusy && !packages.installing &&
+               !romWorkflow.busy && packages.gameRemoval.state!=="checking" && packages.batchRemoval.state!=="checking"
+    }
+    function requestConsoleDelete(game) {
+        if(!canRemoveGame(game)) return
+        gameRemoveDialog.record=Object.assign({},game)
+        gameRemoveDialog.serial=services.deviceTarget.serial
+        packages.checkGameRemoval(gameRemoveDialog.serial,gameRemoveDialog.record)
+        gameRemoveDialog.open()
+    }
+    function consoleSelectedRecords(ids) { return services.library.filter(g=>ids.includes(g.id)) }
+    function canBatchRemove(ids) {
+        const rows=consoleSelectedRecords(ids)
+        return ids.length>0 && ids.length<=128 && rows.length===ids.length && rows.every(g=>win.canRemoveGame(g))
+    }
+    function requestBatchConsoleDelete(ids) {
+        if(!canBatchRemove(ids))return
+        batchDeleteDialog.serial=services.deviceTarget.serial
+        packages.checkBatchRemoval(batchDeleteDialog.serial,consoleSelectedRecords(ids))
+        batchDeleteDialog.open()
+    }
+    function canCheckUpdates(ids) {
+        return win.usbStageSupported && !packages.installing && !romWorkflow.busy && !packages.cacheBusy && packages.batchRemoval.state!=="checking" &&
+               consoleSelectedRecords(ids).some(g=>g.recordType==="port")
+    }
+    function checkConsoleUpdates(ids) {
+        const records=consoleSelectedRecords(ids).filter(g=>g.recordType==="port").slice(0,128)
+        if(canCheckUpdates(ids))packages.checkUpdatesUSB(services.deviceTarget.serial,records)
+    }
+    function consoleUpdatesEligible(ids) {
+        if(packages.updateSerial!==services.deviceTarget.serial)return []
+        return consoleSelectedRecords(ids).filter(g=>packages.updateChecks[g.id]?.updateAvailable && packages.updateChecks[g.id]?.updateInstallEligible)
+    }
+    function canApplyUpdates(ids) {
+        return win.usbStageSupported && !packages.installing && !romWorkflow.busy && !packages.cacheBusy && packages.batchRemoval.state!=="checking" && consoleUpdatesEligible(ids).length>0
+    }
+    function requestConsoleUpdates(ids) {
+        if(!canApplyUpdates(ids))return
+        updateConfirm.records=consoleUpdatesEligible(ids)
+        updateConfirm.serial=services.deviceTarget.serial
+        updateConfirm.open()
+    }
+    function deviceJobState(state) {
+        const names={queued:"В очереди",running:"Выполняется",verified:"Проверено",complete:"Готово",staged:"ZIP передан",blocked:"Недоступно",error:"Ошибка",cancelled:"Отменено"}
+        return names[state] || state
+    }
     function requestDelete(ids) {
         const verified=ids.filter(id=>packages.cachedIds.includes(id))
         if(!verified.length || packages.cacheBusy || packages.installing) return
         deletePackageDialog.ids=verified
         deletePackageDialog.open()
     }
+    readonly property bool usbStageSupported:services.deviceState==="scanned" && services.deviceTarget.kind==="adb" && services.deviceTarget.usbStageSupported
+    function installableIds(ids) { return ids.filter(id=>!services.library.some(g=>g.catalogId===id)) }
     function canInstallIds(ids) {
+        ids=installableIds(ids)
         const cached=packages.cachedIds
-        if(services.deviceState!=="scanned" || !services.deviceTarget.kind || romWorkflow.busy || packages.installing || packages.cacheBusy || !ids.length || !ids.every(id=>cached.includes(id))) return false
+        if(services.deviceState!=="scanned" || !(win.usbStageSupported || (!services.deviceTarget.readOnly && ["sd","wifi"].includes(services.deviceTarget.kind))) || romWorkflow.busy || packages.installing || packages.cacheBusy || !ids.length || !ids.every(id=>cached.includes(id))) return false
         const rows=backend.cachedLibrary(ids)
         return rows.length===ids.length && rows.every(g=>g.canStage)
     }
     function requestInstall(ids) {
         if(!canInstallIds(ids)) return
-        installConfirm.ids=ids.slice()
+        installConfirm.ids=installableIds(ids)
         installConfirm.target=Object.assign({},services.deviceTarget)
         installConfirm.destination=services.deviceLabel
+        installConfirm.directAllowed=installConfirm.target.kind==="adb" && backend.cachedLibrary(installConfirm.ids).every(g=>g.ready)
+        installConfirm.method=installConfirm.directAllowed?"direct":"stage"
         installConfirm.open()
     }
     Connections {
@@ -292,11 +427,34 @@ ApplicationWindow {
         function onRemoved(gameId) {
             const index=win.queueIndex(gameId)
             if(index>=0) { queue.remove(index); win.queueRevision++ }
-            libraryPage.selectedIds=libraryPage.selectedIds.filter(id=>id!==gameId)
+            libraryPage.pcSelectedIds=libraryPage.pcSelectedIds.filter(id=>id!==gameId)
         }
-        function onCacheChanged() { libraryPage.selectedIds=libraryPage.selectedIds.filter(id=>packages.cachedIds.includes(id)) }
+        function onCacheChanged() { libraryPage.pcSelectedIds=libraryPage.pcSelectedIds.filter(id=>packages.cachedIds.includes(id)) }
+        function onUpdatesFinished(result) {
+            let message="Актуальных портов: "+result.current+". Новых версий: "+result.available+"."
+            if(result.unknown)message+=" Не удалось подтвердить: "+result.unknown+"."
+            if(result.available)message+=" Обновление доступно для проверенных самостоятельных портов с исходным ZIP."
+            win.demoMessage(message)
+        }
+        function onUpdatesApplied(result) { if(result.completed>0 && services.deviceTarget.kind==="adb")services.refreshDevice();win.demoMessage("Обновлено: "+result.completed+". Ошибок: "+result.errors+". Отменено: "+result.cancelled+". Старые версии сохранены в резервных папках.") }
+        function onBatchFinished(result) {
+            if(result.completed>0 && services.deviceTarget.kind==="adb")services.refreshDevice()
+            let message="Удалено игр: "+result.completed+". Файлы перемещены в резервные папки."
+            if(result.blocked || result.errors || result.cancelled)message+="\nНедоступно: "+result.blocked+" · ошибки: "+result.errors+" · отменено: "+result.cancelled+"."
+            win.demoMessage(message)
+        }
         function onOperationFailed(message) { win.demoMessage(message) }
-        function onInstallFinished(rows) { win.demoMessage("Передано пакетов: "+rows.length+". PortMaster обработает их из autoinstall на консоли; проверьте установку после запуска.") }
+        function onGameRemoved(recordId,title,backup) { if(win.page==="local" && win.localSelected.id===recordId)win.backFromPort(); services.refreshDevice(); win.demoMessage("Игра «"+title+"» удалена из библиотеки.\nПри необходимости обновите список игр на консоли.",backup) }
+        function onHubRemoved(version,backup) { win.demoMessage("AnberHub "+version+" удалён из списка игр. Файлы сохранены в резервной папке на консоли.",backup); if(services.deviceTarget.kind==="adb")services.scanUSB() }
+        function onHubInstallFinished(version,destination) { win.demoMessage("AnberHub "+version+" установлен. Запусти его в разделе Ports на консоли."); if(services.deviceTarget.kind==="adb")services.scanUSB() }
+        function onInstallFinished(rows) {
+            const installed=rows.filter(row=>row.status==="installed").length
+            const staged=rows.length-installed
+            if((installed>0 || staged>0) && services.deviceTarget.kind==="adb")services.refreshDevice()
+            let message=installed>0?"Установлено на консоль: "+installed+". Файлы проверены.":""
+            if(staged>0)message+=(message?"\n":"")+"Передано ZIP-пакетов: "+staged+". Это ещё не установка. Для обработки архивов нужен PortMaster."
+            win.demoMessage(message)
+        }
         function onFingerprintRequested(addr,fp) {
             fingerprintDialog.romRequest=false
             fingerprintDialog.installRequest=true
@@ -394,11 +552,74 @@ ApplicationWindow {
         onClicked: { watchlist.toggle(game); heartPulse.restart() }
         SmoothTip { visible: followButton.hovered; text: followButton.following ? "Не отслеживать" : "Отслеживать" }
     }
+    Connections {
+        target: services
+        function onDeviceChanged() { if(services.deviceState!=="scanned")packages.clearUpdateChecks() }
+        function onLibraryChanged() {
+            libraryPage.consoleSelectedIds=libraryPage.consoleSelectedIds.filter(id=>services.library.some(g=>g.id===id))
+        }
+    }
+    component DeviceJobsPanel: Panel {
+        id:deviceJobsPanel
+        visible:packages.deviceJobs.length>0
+        color:"#182631"
+        height:deviceJobsBody.implicitHeight+24
+        Column {
+            id:deviceJobsBody; x:12; y:12; width:parent.width-24; spacing:9
+            RowLayout {
+                width:parent.width; spacing:8
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:3
+                    LabelText { text:"Операции на консоли"; font.pixelSize:17; font.weight:Font.Bold; Layout.fillWidth:true }
+                    Caption {
+                        text:packages.deviceJobs.filter(x=>x.state==="queued").length+" в очереди · "+packages.deviceJobs.filter(x=>x.state==="running").length+" выполняется · "+packages.deviceJobs.filter(x=>x.state==="complete" || x.state==="staged" || x.state==="verified").length+" обработано"
+                        Layout.fillWidth:true
+                    }
+                }
+                LinkButton { visible:packages.installing; text:"Остановить очередь"; onClicked:packages.cancelInstall() }
+            }
+            ListView {
+                objectName:"deviceJobList"; width:parent.width; height:Math.min(240,packages.deviceJobs.length*47)
+                clip:true; model:packages.deviceJobs; spacing:3; boundsBehavior:Flickable.StopAtBounds
+                ScrollBar.vertical:ScrollBar {}
+                delegate:Rectangle {
+                    required property var modelData
+                    width:ListView.view.width-6; height:44; radius:6; color:"#202d39"
+                    Item {
+                        anchors.fill:parent; anchors.margins:7
+                        ColumnLayout {
+                            anchors.left:parent.left; anchors.right:jobProgressSlot.left; anchors.rightMargin:12
+                            anchors.verticalCenter:parent.verticalCenter; spacing:2
+                            LabelText { text:modelData.title; Layout.fillWidth:true; font.pixelSize:12 }
+                            Caption { visible:!!modelData.message || !!modelData.backup; text:modelData.backup || modelData.message; Layout.fillWidth:true; font.pixelSize:10 }
+                        }
+                        Item {
+                            id:jobProgressSlot
+                            objectName:"deviceJobProgress_"+modelData.id
+                            anchors.horizontalCenter:parent.horizontalCenter; anchors.verticalCenter:parent.verticalCenter
+                            width:Math.min(240,Math.max(112,parent.width*.26)); height:5
+                            TransferTrack { anchors.fill:parent; visible:modelData.state==="running" && modelData.percent>0; percent:modelData.percent }
+                            ScanTrack { anchors.fill:parent; visible:modelData.state==="running" && modelData.percent===0; active:visible }
+                        }
+                        RowLayout {
+                            anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter; spacing:10
+                            Caption { objectName:"deviceJobType_"+modelData.id; text:modelData.operation==="remove"?"Удаление":modelData.operation==="install"?"Установка":modelData.operation==="update_check"?"Проверка":modelData.operation==="update"?"Обновление":"Передача ZIP"; Layout.preferredWidth:100; Layout.minimumWidth:100; Layout.maximumWidth:100; elide:Text.ElideRight }
+                            Caption { objectName:"deviceJobState_"+modelData.id; text:win.deviceJobState(modelData.state); color:modelData.state==="error"?"#ef9a9a":modelData.state==="blocked" || modelData.state==="cancelled"?"#d5b989":modelData.state==="queued"?win.muted:win.accent; Layout.preferredWidth:100; Layout.minimumWidth:100; Layout.maximumWidth:100 }
+                        }
+                    }
+                    SmoothTip { visible:jobHover.hovered && (!!modelData.backup || !!modelData.message); text:modelData.backup || modelData.message }
+                    HoverHandler { id:jobHover }
+                }
+            }
+        }
+    }
     component PCSelection: CheckBox {
         id: pcCheck
         required property string gameId
+        objectName:"libraryCheck_"+gameId
         checked: libraryPage.selectedIds.includes(gameId)
-        visible: libraryPage.location==="pc"
+        visible: true
+        enabled:!packages.installing && packages.batchRemoval.state!=="checking"
         implicitWidth: 22; implicitHeight: 24
         padding: 1
         indicator: Rectangle {
@@ -414,21 +635,26 @@ ApplicationWindow {
         required property var game
         property string suffix: ""
         spacing: 7
+        Layout.preferredWidth:144; Layout.minimumWidth:144; Layout.maximumWidth:144
+        Item { Layout.fillWidth:true }
         LinkButton {
             objectName: "libraryUpdate_"+libActions.suffix
-            text: libActions.game.pcCached ? "Установить" : "Обновить"; enabled: libActions.game.pcCached ? win.canInstallIds([libActions.game.id]) : services.preview && libActions.game.updateAvailable; primary: enabled
-            implicitHeight: 32; font.pixelSize: 12; leftPadding: 10; rightPadding: 10
-            onClicked: libActions.game.pcCached ? win.requestInstall([libActions.game.id]) : libraryPage.mockAction(libActions.game,"Обновить")
+            visible:libActions.game.recordType!=="rom"; text:libActions.game.pcCached?(win.isInstalled(libActions.game)?"Установлено":"Установить"):(libActions.game.updateState==="current"?"Актуально":libActions.game.updateAvailable?"Обновить":"Проверить"); enabled: libActions.game.pcCached ? win.canInstallIds([libActions.game.id]) : services.preview ? libActions.game.updateAvailable : libActions.game.updateAvailable ? win.canApplyUpdates([libActions.game.id]) : libActions.game.updateState!=="current" && win.canCheckUpdates([libActions.game.id]); primary: enabled
+            Layout.preferredWidth:96; Layout.minimumWidth:96; Layout.maximumWidth:96
+            Layout.preferredHeight:32; Layout.minimumHeight:32; Layout.maximumHeight:32
+            implicitHeight: 32; font.pixelSize: 12; leftPadding: 7; rightPadding: 7
+            onClicked: libActions.game.pcCached ? win.requestInstall([libActions.game.id]) : services.preview ? libraryPage.mockAction(libActions.game,"Обновить") : libActions.game.updateAvailable ? win.requestConsoleUpdates([libActions.game.id]) : win.checkConsoleUpdates([libActions.game.id])
         }
         LinkButton {
             id: libRemove
-            enabled: libActions.game.pcCached ? !packages.cacheBusy && !packages.installing : services.preview
+            enabled: libActions.game.pcCached ? !packages.cacheBusy && !packages.installing : services.preview || win.canRemoveGame(libActions.game)
             objectName: "libraryRemove_"+libActions.suffix
             text: ""; Accessible.name: "Удалить игру (демо)"; hoverEnabled: true
-            Layout.preferredWidth: 34; Layout.preferredHeight: 32
+            Layout.preferredWidth:34; Layout.minimumWidth:34; Layout.maximumWidth:34
+            Layout.preferredHeight:32; Layout.minimumHeight:32; Layout.maximumHeight:32
             topPadding: 8; bottomPadding: 8; leftPadding: 8; rightPadding: 8
-            contentItem: Image { source: libActions.game.pcCached ? "icons/trash.svg" : "icons/queue-remove.svg"; fillMode: Image.PreserveAspectFit; sourceSize.width: 64; sourceSize.height: 64 }
-            onClicked: libActions.game.pcCached ? win.requestDelete([libActions.game.id]) : libraryPage.mockAction(libActions.game,"Удалить")
+            contentItem: Image { source: "icons/trash.svg"; fillMode: Image.PreserveAspectFit; sourceSize.width: 64; sourceSize.height: 64 }
+            onClicked: libActions.game.pcCached ? win.requestDelete([libActions.game.id]) : services.preview ? libraryPage.mockAction(libActions.game,"Удалить") : win.requestConsoleDelete(libActions.game)
             SmoothTip { visible: libRemove.hovered; text: "Удалить игру" }
         }
     }
@@ -449,18 +675,19 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 92; Layout.preferredHeight: 48; radius: 7; color: libRow.game.color; clip: true
                 ArtworkFrame { anchors.fill: parent; artwork: libRow.game.art; gameTitle: libRow.game.title; portraitHint: win.portraitSource(libRow.game.source) }
+                MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked:win.openLibraryGame(libRow.game) }
             }
             ColumnLayout {
                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 4
-                LabelText { text: libRow.game.title; font.weight: Font.DemiBold; Layout.fillWidth: true; MouseArea { anchors.fill:parent; enabled: !!libRow.game.pcCached; cursorShape:Qt.PointingHandCursor; onClicked:win.openGame(libRow.game) } }
-                Caption { text: libRow.game.source; Layout.fillWidth: true }
+                LabelText { text: libRow.game.title; font.weight: Font.DemiBold; Layout.fillWidth: true; MouseArea { objectName:"libraryOpen_"+libRow.suffix; anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked:win.openLibraryGame(libRow.game) } }
+                Caption { text:libRow.game.recordType==="rom" ? libRow.game.platform : libRow.game.source; Layout.fillWidth:true }
             }
             LabelText { text: libRow.game.demoSize; font.pixelSize: 13; Layout.preferredWidth: 75; Layout.minimumWidth: 75; Layout.maximumWidth: 75 }
             Item {
                 Layout.preferredWidth: 142; Layout.minimumWidth: 142; Layout.maximumWidth: 142; Layout.preferredHeight: 22
                 Row { spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                    Rectangle { width: 7; height: 7; radius: 4; color: libRow.game.updateAvailable?"#d7ae73":win.accent; anchors.verticalCenter: parent.verticalCenter }
-                    Caption { text: libRow.game.pcCached ? "Скачано на ПК" : services.preview ? (libRow.game.updateAvailable?"Доступно обновление":"Установлено") : "Лаунчер найден"; color: libRow.game.updateAvailable?"#d5b989":win.accent; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Rectangle { width: 7; height: 7; radius: 4; color: libRow.game.updateAvailable || win.isQueued(libRow.game)?"#d7ae73":win.accent; anchors.verticalCenter: parent.verticalCenter }
+                    Caption { text:win.libraryStatus(libRow.game); color: libRow.game.updateAvailable || win.isQueued(libRow.game)?"#d5b989":win.accent; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
             LibraryActions { game: libRow.game; suffix: libRow.suffix }
@@ -476,6 +703,26 @@ ApplicationWindow {
             radius: parent.radius; color: win.accent
             Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         }
+    }
+    component ScanTrack: Rectangle {
+        id:scanTrack
+        property int completed:0
+        property int total:0
+        property bool active:false
+        implicitHeight:5; height:5; radius:3; color:"#34434e"; clip:true
+        Rectangle {
+            id:scanFill
+            height:parent.height; radius:parent.radius; color:win.accent
+            width:scanTrack.total>0 ? parent.width*Math.min(1,Math.max(0,scanTrack.completed/scanTrack.total)) : parent.width*.27
+            x:scanTrack.total>0 ? 0 : -width
+            Behavior on width { NumberAnimation { duration:160; easing.type:Easing.OutCubic } }
+        }
+        SequentialAnimation {
+            running:scanTrack.active && scanTrack.visible && scanTrack.total<=0
+            loops:Animation.Infinite
+            NumberAnimation { target:scanFill; property:"x"; from:-scanFill.width; to:scanTrack.width; duration:1050; easing.type:Easing.InOutSine }
+        }
+        onTotalChanged:if(total>0)scanFill.x=0
     }
     component Panel: Rectangle {
         color: win.panel
@@ -512,6 +759,23 @@ ApplicationWindow {
         }
     }
 
+    component LinkField: TextField {
+        id: field
+        implicitHeight:42; padding:12; color:win.ink
+        placeholderTextColor:"#78889d"; selectionColor:"#38796b"
+        font.pixelSize:13; selectByMouse:true
+        verticalAlignment:TextInput.AlignVCenter
+        background:Rectangle { radius:9; color:"#18222e"; border.color:field.activeFocus?win.accent:win.border; Behavior on border.color { ColorAnimation { duration:130 } } }
+    }
+    component LinkDialog: Dialog {
+        parent:Overlay.overlay; anchors.centerIn:parent; modal:true
+        padding:20; standardButtons:Dialog.NoButton
+        header:Item { implicitHeight:0; visible:false }
+        footer:Item { implicitHeight:0; visible:false }
+        background:Panel { color:"#1b2733"; radius:15; border.color:"#3b4e5e" }
+        enter:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:160 } }
+        exit:Transition { NumberAnimation { property:"opacity"; from:1; to:0; duration:120 } }
+    }
     component SmoothTip: ToolTip {
         id: smoothTip
         enabled: false
@@ -682,12 +946,21 @@ ApplicationWindow {
                 }
                 Item { Layout.fillHeight: true }
                 Panel {
-                    Layout.fillWidth: true; Layout.preferredHeight: 110
+                    visible:win.page!=="device"; Layout.fillWidth: true; Layout.preferredHeight: services.deviceState==="busy"?104:90
                     Column {
                         anchors.fill: parent; anchors.margins: 12; spacing: 9
-                        Row { spacing: 8; Image { source: "icons/wifi-off.svg"; width: 14; height: 14; sourceSize.width: 42; sourceSize.height: 42; anchors.verticalCenter: parent.verticalCenter } Caption { text: services.deviceState==="scanned" ? "Снимок получен" : services.deviceState==="busy" ? "Чтение..." : "Не подключено" } }
-                        LabelText { text: services.deviceState==="scanned" ? "Библиотека прочитана" : "Подключить консоль"; font.weight: Font.DemiBold }
-                        LinkButton { text: "Настроить"; width: parent.width; onClicked: win.page="device" }
+                        RowLayout {
+                            width:parent.width; spacing:8
+                            Image { objectName:"deviceStatusIcon"; source:services.deviceState==="scanned"?"icons/check-active.svg":"icons/gamepad-2.svg"; Layout.preferredWidth:16; Layout.preferredHeight:16; sourceSize.width:48; sourceSize.height:48 }
+                            LabelText {
+                                objectName:"sidebarDeviceTitle"; Layout.fillWidth:true; font.weight:Font.DemiBold
+                                text:services.deviceState==="busy"?(services.deviceTarget.kind?"Обновление библиотеки":services.deviceProgress.total>0?"Чтение библиотеки":"Подключение консоли"):
+                                     services.deviceState==="scanned"?((services.deviceTarget.firmware==="knulli"?"KNULLI":services.deviceTarget.firmware==="muos"?"muOS":"Консоль")+" · "+(services.deviceTarget.kind==="adb"?"USB":services.deviceTarget.kind==="sd"?"SD":"Wi-Fi")):
+                                     services.deviceState==="stale"?"Снимок устарел":"Нет подключения"
+                            }
+                        }
+                        ScanTrack { objectName:"sidebarScanTrack"; visible:services.deviceState==="busy"; width:parent.width; active:visible; completed:services.deviceProgress.done || 0; total:services.deviceProgress.total || 0 }
+                        LinkButton { objectName:"sidebarDevices"; text:"Устройства"; width:parent.width; onClicked:win.page="device" }
                     }
                 }
             }
@@ -739,7 +1012,7 @@ ApplicationWindow {
                         onClicked: win.sidebarHidden=!win.sidebarHidden
                         SmoothTip { visible: menuToggle.hovered; text: menuToggle.hint }
                     }
-                    LabelText { text: win.page==="port" ? (win.selected.title || "Порт") : win.titles[win.page]; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.leftMargin: win.canHideSidebar ? 7 : 0 }
+                    LabelText { text:win.page==="local" ? (win.localSelected.title || "Игра") : win.page==="port" ? (win.selected.title || "Порт") : win.titles[win.page]; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.leftMargin: win.canHideSidebar ? 7 : 0 }
                     Item { Layout.fillWidth: true }
 
                     LinkButton {
@@ -768,7 +1041,7 @@ ApplicationWindow {
                             color: win.accent; border.color: "#151a23"; border.width: 1
                             Text { objectName: "downloadBadgeLabel"; anchors.centerIn: parent; text: win.displayedQueueCount>=10 ? "9+" : String(win.displayedQueueCount); color: "#102e26"; font.pixelSize: 9; font.weight: Font.Bold }
                         }
-                        SmoothTip { visible: downloadHeader.hovered; text: queue.count ? "Загрузки: " + queue.count : "Загрузки" }
+                        SmoothTip { visible:downloadHeader.hovered; text:win.displayedQueueCount ? "В очереди: "+win.displayedQueueCount : "Загрузки и операции" }
                     }
 
                 }
@@ -802,7 +1075,7 @@ ApplicationWindow {
                     property real inner: width - leftPadding - rightPadding
 
                     Column {
-                        visible: win.page!=="port"
+                        visible:win.page!=="port" && win.page!=="local"
                         width: content.inner
                         spacing: 7
                         Text { text: win.titles[win.page]; color: win.ink; font.pixelSize: 32; font.weight: Font.Bold }
@@ -1033,6 +1306,21 @@ ApplicationWindow {
                                 onClicked:services.checkRomsfun()
                                 SmoothTip { visible:rfReload.hovered; text:"Обновить" }
                             }
+                            ColumnLayout {
+                                objectName:"romsfunAvailabilityIndicator"
+                                visible:services.romsfunHasCommittedPage
+                                Layout.preferredWidth:112; Layout.minimumWidth:112; Layout.maximumWidth:112; spacing:4
+                                readonly property bool checking:details.availabilityPageState==="running" || details.availabilityPageState==="cancelling"
+                                readonly property int known:services.romsfunGames.filter(g=>details.availabilityInspectedIds.includes(g.id)).length
+                                readonly property bool paused:details.availabilityPageState==="stopped" && known<services.romsfunGames.length
+                                HoverHandler { id:availabilityHover }
+                                SmoothTip { visible:availabilityHover.hovered; text:details.availabilityPageMessage || "Проверка наличия ROM у источника" }
+                                Caption {
+                                    text:parent.checking?"Проверка "+details.availabilityPageDone+"/"+details.availabilityPageTotal:(parent.paused?"Пауза ":"Проверено ")+parent.known+"/"+services.romsfunGames.length
+                                    Layout.fillWidth:true; color:parent.checking?win.accent:parent.paused?"#d5b989":win.muted; font.pixelSize:11
+                                }
+                                ScanTrack { Layout.fillWidth:true; active:parent.checking; completed:parent.checking?details.availabilityPageDone:parent.known; total:parent.checking?details.availabilityPageTotal:services.romsfunGames.length }
+                            }
                         }
                         RowLayout {
                             width: parent.width; spacing: 10
@@ -1052,27 +1340,124 @@ ApplicationWindow {
                             }
 
                             LinkButton {
-                                id: readyToggle
-                                objectName: "readyToggle"
-                                visible: win.source!=="RomsFun"
-                                enabled: win.source!=="RomsFun"
-                                text: "Ready to Run"
-                                selected: win.readyOnly
-                                implicitWidth: 147; implicitHeight: 40
-                                hoverEnabled: true
-                                contentItem: Row {
-                                    spacing: 7
-                                    Image { source: readyToggle.selected ? "icons/check-active.svg" : "icons/check.svg"; width: 17; height: 17; sourceSize.width: 68; sourceSize.height: 68; anchors.verticalCenter: parent.verticalCenter; opacity: readyToggle.selected ? 1 : 0.6 }
-                                    Text { text: readyToggle.text; color: readyToggle.selected ? win.accent : win.ink; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                                id:filterToggle
+                                objectName:"catalogFilterButton"
+                                visible:win.source!=="By Developer"
+                                implicitWidth:42; implicitHeight:42; hoverEnabled:true
+                                text:""; Accessible.name:"Фильтры каталога"; selected:win.catalogFilterKeys.length>0 || filterMenu.visible
+                                scale:1; leftPadding:10; rightPadding:10; topPadding:10; bottomPadding:10
+                                contentItem:Image { source:filterToggle.selected?"icons/filter-active.svg":"icons/filter.svg"; fillMode:Image.PreserveAspectFit; sourceSize.width:88; sourceSize.height:88 }
+                                Rectangle {
+                                    visible:win.catalogFilterKeys.length>0; width:15; height:15; radius:8; color:win.accent
+                                    anchors.right:parent.right; anchors.top:parent.top; anchors.rightMargin:2; anchors.topMargin:2
+                                    Text { anchors.centerIn:parent; text:win.catalogFilterKeys.length>9?"9+":win.catalogFilterKeys.length; font.pixelSize:9; font.weight:Font.Bold; color:"#112821" }
                                 }
-                                onClicked: win.changeCatalogView(gridTween.running ? win.pendingGridMode : win.gridMode, !(gridTween.running ? win.pendingReadyOnly : win.readyOnly), gridTween.running ? win.pendingSource : win.source)
-                                SmoothTip { visible: readyToggle.hovered; text: "Только порты, готовые к запуску" }
+                                onClicked:{
+                                    if(filterMenu.visible){filterMenu.close();return}
+                                    filterMenu.groups=win.filterMenuGroups()
+                                    filterMenu.keys=((win.pendingFilterSelections || win.filterSelections)[win.source] || []).slice()
+                                    filterMenu.openAnchored()
+                                }
+                                SmoothTip { visible:filterToggle.hovered && !filterMenu.visible; text:"Фильтры" }
+                                Popup {
+                                    id:filterMenu; objectName:"catalogFilterMenu"
+                                    parent:filterToggle; width:300; padding:10; modal:false
+                                    property var groups:[]
+                                    property var keys:[]
+                                    property real anchoredY:filterToggle.height+5
+                                    readonly property int rows:groups.reduce((n,g)=>n+g.options.length,0)
+                                    x:filterToggle.width-width; y:anchoredY
+                                    height:Math.min(390,((win.source==="RomsFun")?147:(win.source==="Все" || win.source==="Отслеживаемые")?88:63)+groups.length*23+rows*30)
+                                    closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                    function openAnchored() {
+                                        const point=filterToggle.mapToItem(win.contentItem,0,filterToggle.height)
+                                        anchoredY=point.y+height+6<=win.contentItem.height ? filterToggle.height+5 : -height-5
+                                        open()
+                                    }
+                                    function toggle(key) {
+                                        keys=keys.includes(key)?keys.filter(x=>x!==key):keys.concat([key])
+                                        win.queueCatalogFilters(keys)
+                                    }
+                                    background:Panel { radius:12; color:"#202a36"; border.color:"#405465" }
+                                    enter:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:145; easing.type:Easing.OutCubic } }
+                                    exit:Transition { NumberAnimation { property:"opacity"; to:0; duration:100 } }
+                                    contentItem:ColumnLayout {
+                                        spacing:6
+                                        RowLayout {
+                                            Layout.fillWidth:true; spacing:6
+                                            LabelText { text:"Фильтры"; Layout.fillWidth:true; font.pixelSize:15; font.weight:Font.Bold }
+                                            LinkButton { objectName:"clearCatalogFilters"; text:"Сбросить"; implicitHeight:29; font.pixelSize:11; enabled:filterMenu.keys.length>0; onClicked:{filterMenu.keys=[];win.queueCatalogFilters([])} }
+                                        }
+                                        Caption {
+                                            visible:win.source==="RomsFun" || win.source==="Все" || win.source==="Отслеживаемые"
+                                            text:win.source==="RomsFun"?"Статусы текущей страницы проверяются автоматически; можно повторить проверку.":win.source==="Все"?"RomsFun: только загруженные страницы.":"Статусы по уже проверенным данным."
+                                            Layout.fillWidth:true; font.pixelSize:10; wrapMode:Text.WordWrap; elide:Text.ElideNone
+                                        }
+                                        RowLayout {
+                                            visible:win.source==="RomsFun"; Layout.fillWidth:true; spacing:6
+                                            LinkButton {
+                                                objectName:"checkRomsfunAvailabilityPage"; text:details.availabilityPageState==="running"?"Остановить":"Проверить страницу"
+                                                implicitHeight:30; font.pixelSize:11
+                                                enabled:details.availabilityPageState==="running" || (details.availabilityPageState!=="cancelling" && services.romsfunGames.length>0 && services.romsfunState!=="busy" && !win.catalogNetwork.offline)
+                                                onClicked:details.availabilityPageState==="running"?details.cancelAvailabilityPage():details.checkAvailabilityPage(services.romsfunGames.slice(0,12))
+                                            }
+                                            Caption { text:details.availabilityPageTotal>0?details.availabilityPageDone+"/"+details.availabilityPageTotal:""; color:win.accent; Layout.fillWidth:true }
+                                            ScanTrack { visible:details.availabilityPageState==="running"; active:visible; completed:details.availabilityPageDone; total:details.availabilityPageTotal; Layout.preferredWidth:45 }
+                                        }
+                                        Caption {
+                                            visible:win.source==="RomsFun" && (details.availabilityPageState==="stopped" || details.availabilityPageState==="cancelled")
+                                            text:details.availabilityPageMessage
+                                            color:"#d5b989"; font.pixelSize:10; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone
+                                        }
+                                        Rectangle { Layout.fillWidth:true; height:1; color:win.border }
+                                        ScrollView {
+                                            Layout.fillWidth:true; Layout.fillHeight:true; clip:true; contentWidth:availableWidth
+                                            ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                                            ScrollBar.vertical: ScrollBar { width:6; policy:ScrollBar.AsNeeded; contentItem:Rectangle { radius:3; color:"#607484" } }
+                                            Column {
+                                                width:parent.availableWidth || filterMenu.width-22; spacing:5
+                                                Repeater {
+                                                    model:filterMenu.groups
+                                                    delegate:Column {
+                                                        id:filterGroup
+                                                        required property var modelData
+                                                        width:parent.width; spacing:2
+                                                        Caption { text:filterGroup.modelData.label; color:win.accent; font.weight:Font.DemiBold; width:parent.width; topPadding:4 }
+                                                        Repeater {
+                                                            model:filterGroup.modelData.options
+                                                            delegate:CheckBox {
+                                                                id:filterCheck
+                                                                required property var modelData
+                                                                objectName:"catalogFilter_"+modelData.key
+                                                                width:parent.width; height:28; leftPadding:25; rightPadding:4
+                                                                checked:filterMenu.keys.includes(modelData.key)
+                                                                onClicked:filterMenu.toggle(modelData.key)
+                                                                indicator:Rectangle {
+                                                                    x:3; y:(filterCheck.height-height)/2; width:17; height:17; radius:4
+                                                                    border.color:filterCheck.checked?win.accent:"#526779"; color:filterCheck.checked?"#294842":"#182631"
+                                                                    Image { anchors.centerIn:parent; width:13; height:13; source:"icons/check-active.svg"; visible:filterCheck.checked; sourceSize.width:52; sourceSize.height:52 }
+                                                                }
+                                                                contentItem:Text {
+                                                                    text:filterCheck.modelData.label+((win.source==="Все"||win.source==="Отслеживаемые")?" · "+filterCheck.modelData.source:"")
+                                                                    color:filterCheck.checked?win.accent:win.ink; font.pixelSize:12; elide:Text.ElideRight; verticalAlignment:Text.AlignVCenter
+                                                                }
+                                                                background:Rectangle { radius:5; color:filterCheck.hovered?"#2b3945":"transparent" }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Connections { target:win; function onSourceChanged(){filterMenu.close()} function onPageChanged(){filterMenu.close()} function onWidthChanged(){filterMenu.close()} function onHeightChanged(){filterMenu.close()} }
+                                    Connections { target:scroll.contentItem; function onContentYChanged(){if(filterMenu.visible)filterMenu.close()} }
+                                }
                             }
 
                         }
                         RowLayout {
                             width: parent.width; spacing: 7
-                            LabelText { text: win.query ? "Результаты поиска" : win.source==="RomsFun" ? "Каталог игр" : "Каталог портов"; font.pixelSize: 20; font.weight: Font.Bold }
+                            LabelText { text: (win.query || win.catalogFilterKeys.length) ? "Результаты фильтрации" : win.source==="RomsFun" ? "Каталог игр" : "Каталог портов"; font.pixelSize: 20; font.weight: Font.Bold }
                             Item { Layout.fillWidth: true }
                             Repeater {
                                 model: [{n:1,tip:"Список"}, {n:2,tip:"2 карточки в ряд"}, {n:4,tip:"4 карточки в ряд"}, {n:8,tip:"8 карточек в ряд"}]
@@ -1336,7 +1721,7 @@ ApplicationWindow {
                                 onClicked: win.backFromPort()
                                 SmoothTip { visible: backButton.hovered; text: "Назад (Alt+←)" }
                             }
-                            Caption { Layout.fillWidth: true; text: (win.returnPage==="steam" ? "Steam Bridge" : "Маркетплейс") + "  /  " + (win.selected.title || "") }
+                            Caption { Layout.fillWidth: true; text: (win.returnPage==="steam" ? "Steam Bridge" : win.returnPage==="library" ? "Моя библиотека" : "Маркетплейс") + "  /  " + (win.selected.title || "") }
                         }
                         RowLayout {
                             width:parent.width; spacing:14
@@ -1354,6 +1739,21 @@ ApplicationWindow {
                             }
                             Rectangle { radius: 7; height: 27; width: kindLabel.implicitWidth+24; color: "#253b38"
                                 Text { id: kindLabel; anchors.centerIn: parent; text: win.selected.bridge ? "Требуются файлы" : (win.selected.kind || "Каталог"); color: win.accent; font.pixelSize: 11 }
+                            }
+                        }
+                        Panel {
+                            objectName:"bridgePortContext"
+                            visible:win.returnPage==="steam" && win.selectedBridgeRow.catalogId===win.selected.id
+                            width:parent.width; height:bridgePortBody.implicitHeight+24; color:"#192632"
+                            RowLayout {
+                                id:bridgePortBody; x:12; y:12; width:parent.width-24; spacing:12
+                                ColumnLayout {
+                                    Layout.fillWidth:true; spacing:5
+                                    LabelText { text:win.selectedBridgeRow.store+" · "+(win.selectedBridgeRow.installed?"Оригинал найден на ПК":"Оригинал не установлен"); font.weight:Font.DemiBold; Layout.fillWidth:true }
+                                    Caption { text:bridgePage.reasonLabel(win.selectedBridgeRow); color:win.selectedBridgeRow.transferReady?win.accent:"#d5b989"; wrapMode:Text.WordWrap; elide:Text.ElideNone; Layout.fillWidth:true }
+                                    Caption { text:"ZIP порта и оригинальные файлы игры устанавливаются отдельно."; wrapMode:Text.WordWrap; elide:Text.ElideNone; Layout.fillWidth:true }
+                                }
+                                LinkButton { visible:win.selectedBridgeRow.matchState==="not_installed" && !!win.selectedBridgeRow.installUri; text:"Установить через Steam"; onClicked:bridgePage.installThroughSteam(win.selectedBridgeRow) }
                             }
                         }
                         Item {
@@ -1471,7 +1871,7 @@ ApplicationWindow {
                                             width: parent.width; spacing: 10; visible: portPage.activeTab==="requirements"
                                             LabelText { text: "Совместимость и оригинальные данные"; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; wrapMode: Text.WordWrap; elide: Text.ElideNone }
                                             Caption { text: "Устройство / прошивка"; color: win.accent }
-                                            Text { text: win.selected.compat || "Не указаны"; width: parent.width; color: win.ink; font.pixelSize: 14; wrapMode: Text.WordWrap }
+                                            Text { text:win.selected.source==="RomsFun"?(romWorkflow.supportsGame(win.selected)?"Профиль есть; окружение проверяется перед установкой":"Профиль установки не добавлен"):(win.selected.compat || "Не указаны"); width: parent.width; color: win.ink; font.pixelSize: 14; wrapMode: Text.WordWrap }
                                             Text { text: win.selected.bridge ? "Для рецепта переноса требуется совместимая версия оригинальной игры. Наличие файлов на ПК пока не проверено." : "Требования версии и дополнительные файлы следует проверять по источнику."; width: parent.width; color: win.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
                                             Caption { visible: !!details.data.instructions; text: "Инструкция от источника"; color: win.accent }
                                             Text { visible: !!details.data.instructions; text: details.data.instructions || ""; width: parent.width; color: win.ink; font.pixelSize:13; wrapMode:Text.WordWrap; textFormat:Text.PlainText }
@@ -1518,8 +1918,8 @@ ApplicationWindow {
                                                 Image { objectName: "portTransferIcon"; source: win.transferIcon(); Layout.preferredWidth: 17; Layout.preferredHeight: 17; sourceSize.width: 64; sourceSize.height: 64 }
                                                 Caption {
                                                     objectName: "portTransferStatus"
-                                                    text: win.selectedInstalling ? "Передача на консоль · "+packages.installPercent+"%" : win.selectedCached ? "Скачано на ПК · проверено" : win.selected.source==="OldBits" ? "Пакеты выдаёт OldBits Hub" : win.selected.source==="RomsFun" ? "ROM-образ, не ARM-порт" : win.selectedJobState==="downloading" ? "Загружается · "+win.selectedJobProgress+"%" : win.selectedJobState==="complete" ? "Пакет проверен и сохранён" : win.selectedJobState==="error" ? "Ошибка загрузки" : win.selectedJobState==="queued" ? "В очереди" : packages.cacheState==="checking" ? "Проверка локальных пакетов..." : !win.selected.downloadable ? "Пакет не предоставлен" : "Загрузка на компьютер"
-                                                    color: win.selectedJobState==="downloading" || win.selectedJobState==="complete" ? win.accent : win.selectedJobState==="queued" ? "#d5b989" : win.muted
+                                                    text: win.selectedConsoleInstalled && !win.selectedInstalling ? "Установлено на консоли" : win.selectedInstalling ? "Передача на консоль · "+packages.installPercent+"%" : win.selectedCached ? "Скачано на ПК · проверено" : win.selected.source==="OldBits" ? "Пакеты выдаёт OldBits Hub" : win.selected.source==="RomsFun" ? win.romSourceStatus() : win.selectedJobState==="downloading" ? "Загружается · "+win.selectedJobProgress+"%" : win.selectedJobState==="complete" ? "Пакет проверен и сохранён" : win.selectedJobState==="error" ? "Ошибка загрузки" : win.selectedJobState==="queued" ? "В очереди" : packages.cacheState==="checking" ? "Проверка локальных пакетов..." : !win.selected.downloadable ? "Пакет не предоставлен" : "Загрузка на компьютер"
+                                                    color: win.selectedConsoleInstalled || win.selectedJobState==="downloading" || win.selectedJobState==="complete" ? win.accent : (win.selectedJobState==="queued" || win.selected.source==="RomsFun") ? "#d5b989" : win.muted
                                                     Layout.fillWidth: true; font.pixelSize: 12
                                                 }
                                             }
@@ -1528,17 +1928,17 @@ ApplicationWindow {
                                         LinkButton {
                                             id: portQueueButton
                                             objectName: "queueDemoButton"; width: parent.width
-                                            text: win.selectedInstalling ? "Отменить передачу" : win.selectedCached ? "Установить на консоль" : win.selected.source==="OldBits" ? "Перейти в OldBits" : win.selected.source==="RomsFun" ? "Подготовить окружение" : win.selectedJobState==="downloading" || win.selectedJobState==="queued" ? "Отменить загрузку" : win.selectedJobState==="error" ? "Повторить загрузку" : win.selectedJobState==="complete" ? "Убрать из списка" : services.preview ? "В очередь" : "Скачать пакет"
-                                            enabled: win.selected.source==="RomsFun" ? !packages.installing && !romWorkflow.busy : win.externalProvider(win.selected) ? win.validProviderPage(win.selected) : win.selectedInstalling ? true : win.selectedCached ? win.canInstallIds([win.selected.id]) : services.preview || win.selectedJobIndex>=0 || (!!win.selected.downloadable && packages.cacheState!=="checking")
+                                            text: win.selectedConsoleInstalled && !win.selectedInstalling ? "Установлено на консоли" : win.selectedInstalling ? "Отменить передачу" : win.selectedCached ? "Установить на консоль" : win.selected.source==="OldBits" ? "Перейти в OldBits" : win.selected.source==="RomsFun" ? (romWorkflow.supportsGame(win.selected)?"Добавить свой ROM":details.data.sourceAvailability==="unavailable"?"Образ недоступен":"Нет профиля установки") : win.selectedJobState==="downloading" || win.selectedJobState==="queued" ? "Отменить загрузку" : win.selectedJobState==="error" ? "Повторить загрузку" : win.selectedJobState==="complete" ? "Убрать из списка" : services.preview ? "В очередь" : win.returnPage==="steam" && !!win.selectedBridgeRow.catalogId ? "Скачать ZIP порта" : "Скачать пакет"
+                                            enabled: !win.selectedConsoleInstalled && (win.selected.source==="RomsFun" ? romWorkflow.supportsGame(win.selected) && !packages.installing && !romWorkflow.busy : win.externalProvider(win.selected) ? win.validProviderPage(win.selected) : win.selectedInstalling ? true : win.selectedCached ? win.canInstallIds([win.selected.id]) : services.preview || win.selectedJobIndex>=0 || (!!win.selected.downloadable && packages.cacheState!=="checking"))
                                             primary: win.externalProvider(win.selected) ? enabled : win.selectedCached ? enabled : win.selectedJobIndex<0
-                                            onClicked: { if(win.selected.source==="RomsFun") { romWorkflow.prepare(win.selected,services.deviceTarget); romSetupDialog.open() } else if(win.externalProvider(win.selected)) win.requestProviderPage(win.selected); else if(win.selectedInstalling) packages.cancelInstall(); else if(win.selectedCached) win.requestInstall([win.selected.id]); else if(win.selectedJobState==="error") { win.cancelJob(win.selected.id); win.queueGame(win.selected, portQueueButton) } else if(win.selectedJobIndex>=0) win.cancelJob(win.selected.id); else win.queueGame(win.selected,portQueueButton) }
+                                            onClicked: { if(win.selected.source==="RomsFun") { romSetupDialog.multiStage=false; romSetupDialog.autoInstallRequested=services.deviceState==="scanned" && services.deviceTarget.kind==="adb"; romWorkflow.prepare(win.selected,services.deviceTarget); romSetupDialog.open() } else if(win.externalProvider(win.selected)) win.requestProviderPage(win.selected); else if(win.selectedInstalling) packages.cancelInstall(); else if(win.selectedCached) win.requestInstall([win.selected.id]); else if(win.selectedJobState==="error") { win.cancelJob(win.selected.id); win.queueGame(win.selected, portQueueButton) } else if(win.selectedJobIndex>=0) win.cancelJob(win.selected.id); else win.queueGame(win.selected,portQueueButton) }
                                         }
                                         LinkButton { visible: (win.selected.source==="RomsFun" || !win.externalProvider(win.selected)) && !win.selectedCached && !win.selectedConsoleInstalled; width: parent.width; text: win.selected.source==="OldBits" ? "Страница OldBits" : win.selected.source==="RomsFun" ? "Страница источника" : win.selected.bridge ? "Открыть Steam Bridge" : "Подключить устройство"; onClicked: { if(win.selected.source==="RomsFun" || win.selected.source==="OldBits") win.requestProviderPage(win.selected); else win.page=win.selected.bridge?"steam":"device" } }
                                         LinkButton {
                                             id: portDeleteButton
                                             objectName: "portDeleteButton"
                                             visible: win.selectedCached || win.selectedConsoleInstalled
-                                            width: parent.width; text: "Удалить"
+                                            width: parent.width; text: "Удалить"; scale:1
                                             enabled: !packages.cacheBusy && !packages.installing
                                             contentItem: Item {
                                                 implicitHeight:20
@@ -1553,18 +1953,24 @@ ApplicationWindow {
                                                     }
                                                 }
                                             }
-                                            onClicked: portDeleteMenu.visible ? portDeleteMenu.close() : portDeleteMenu.open()
+                                            onClicked: portDeleteMenu.visible ? portDeleteMenu.close() : portDeleteMenu.openAnchored()
                                             Popup {
                                                 id: portDeleteMenu
                                                 objectName: "portDeleteMenu"
                                                 parent:portDeleteButton
-                                                x:0; y:portDeleteButton.height+5; width:portDeleteButton.width
+                                                x:0; y:portDeleteButton.height+5; width:portDeleteButton.width; height:108
                                                 padding:6; modal:false; focus:true
+                                                margins:0
                                                 closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                                                 background:Panel { color:"#202a36"; radius:10; border.color:"#415363" }
-                                                implicitHeight: deleteMenuItems.implicitHeight+12
-                                                enter:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:150 } }
-                                                exit:Transition { NumberAnimation { property:"opacity"; from:1; to:0; duration:110 } }
+                                                function openAnchored() {
+                                                    const p=portDeleteButton.mapToItem(Overlay.overlay,0,portDeleteButton.height+5)
+                                                    x=0
+                                                    y=p.y+height<=Overlay.overlay.height-4 ? portDeleteButton.height+5 : -height-5
+                                                    open()
+                                                }
+                                                enter:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:145; easing.type:Easing.OutCubic } }
+                                                exit:Transition { NumberAnimation { property:"opacity"; to:0; duration:100; easing.type:Easing.InCubic } }
                                                 contentItem:Column {
                                                     id:deleteMenuItems; spacing:3
                                                     LinkButton {
@@ -1578,19 +1984,21 @@ ApplicationWindow {
                                                         }
                                                     }
                                                     LinkButton {
-                                                        objectName:"deleteConsoleMenuItem"; width:parent.width; enabled:false; text:"Удалить с консоли"
+                                                        id:deleteConsoleMenuItem; objectName:"deleteConsoleMenuItem"; width:parent.width; enabled:win.canRemoveGame(win.selectedInstalledRecord); onClicked:{portDeleteMenu.close();win.requestConsoleDelete(win.selectedInstalledRecord)}
+                                                        text:"Удалить с консоли"
                                                         contentItem:Row {
                                                             spacing:8
-                                                            Image { source:"icons/gamepad-2.svg"; width:16; height:16; opacity:0.6; sourceSize.width:64; sourceSize.height:64; anchors.verticalCenter:parent.verticalCenter }
-                                                            Text { text:"Удалить с консоли"; color:win.muted; font.pixelSize:13; anchors.verticalCenter:parent.verticalCenter }
+                                                            Image { source:"icons/gamepad-2.svg"; width:16; height:16; opacity:deleteConsoleMenuItem.enabled?1:0.6; sourceSize.width:64; sourceSize.height:64; anchors.verticalCenter:parent.verticalCenter }
+                                                            Text { text:"Удалить с консоли"; color:deleteConsoleMenuItem.enabled?win.ink:win.muted; font.pixelSize:13; anchors.verticalCenter:parent.verticalCenter }
                                                         }
                                                     }
-                                                    Caption { text:win.selectedConsoleInstalled?"Состав файлов ещё не проверен":"Порт на консоли не найден"; width:parent.width; font.pixelSize:10; leftPadding:8 }
+                                                    Caption { text:win.selectedConsoleInstalled?"Проверка перед удалением":"Порт на консоли не найден"; width:parent.width; font.pixelSize:10; leftPadding:8 }
                                                 }
                                             }
-                                            Connections { target:win; function onPageChanged(){portDeleteMenu.close()} function onSelectedChanged(){portDeleteMenu.close()} }
+                                            Connections { target:win; function onPageChanged(){portDeleteMenu.close()} function onSelectedChanged(){portDeleteMenu.close()} function onWidthChanged(){portDeleteMenu.close()} function onHeightChanged(){portDeleteMenu.close()} }
+                                            Connections { target:scroll.contentItem; function onContentYChanged(){ if(portDeleteMenu.visible)portDeleteMenu.close() } }
                                         }
-                                        Caption { text: win.selectedCached ? (services.deviceState==="scanned" ? "Передача через PortMaster" : "Подключите консоль в «Устройства»") : services.preview ? "Демо: реальная загрузка отключена." : win.selected.source==="OldBits" ? ((win.selected.status==="Coming soon" || win.selected.status==="In development") ? "Установка после выпуска через OldBits Hub" : "Установка через OldBits Hub") : win.selected.source==="RomsFun" ? "Подбор среды и перенос локального ROM" : win.selected.downloadable ? "ZIP на ПК · установка отдельно" : "Нет официального пакета для загрузки"; width: parent.width; color: "#e7c182"; font.pixelSize: 11 }
+                                        Caption { text: win.selectedCached ? (services.deviceState==="scanned" ? "Передача через PortMaster" : "Подключите консоль в «Устройства»") : services.preview ? "Демо: реальная загрузка отключена." : win.selected.source==="OldBits" ? ((win.selected.status==="Coming soon" || win.selected.status==="In development") ? "Установка после выпуска через OldBits Hub" : "Установка через OldBits Hub") : win.selected.source==="RomsFun" ? (romWorkflow.supportsGame(win.selected)?"Автозагрузка в Link недоступна.":"Нет проверенного профиля для "+(win.selected.kind || "этой платформы")+".") : win.selected.downloadable ? "ZIP на ПК · установка отдельно" : "Нет официального пакета для загрузки"; width: parent.width; color: "#e7c182"; font.pixelSize: 11 }
                                     }
                                 }
                                 Panel {
@@ -1605,7 +2013,7 @@ ApplicationWindow {
                                         spacing: 13
                                         LabelText { text: "Информация"; font.pixelSize: 19; font.weight: Font.DemiBold }
                                         Repeater {
-                                            model: [{key:"Источник",value:win.selected.source || "—"},{key:"Совместимость",value:win.selected.compat || "Не указана"},{key:"Тип порта",value:win.selected.kind || "—"},{key:"Статус",value:win.sourceStatus(win.selected,false)}]
+                                            model: [{key:"Источник",value:win.selected.source || "—"},{key:"Совместимость",value:win.selected.source==="RomsFun"?(romWorkflow.supportsGame(win.selected)?"Есть профиль установки":"Нет проверенного профиля"):(win.selected.compat || "Не указана")},{key:"Тип порта",value:win.selected.kind || "—"},{key:"Статус",value:win.sourceStatus(win.selected,false)}]
                                             delegate: RowLayout {
                                                 required property var modelData
                                                 width: portInfo.width; spacing: 8
@@ -1624,35 +2032,124 @@ ApplicationWindow {
 
 
                     Column {
+                        objectName:"localGamePage"
+                        visible:win.page==="local"; width:content.inner; spacing:16
+                        RowLayout {
+                            width:parent.width; spacing:10
+                            LinkButton { objectName:"localBackButton"; implicitWidth:38; implicitHeight:34; text:""; Accessible.name:"Назад"; contentItem:Image { source:"icons/arrow-left.svg"; fillMode:Image.PreserveAspectFit; sourceSize.width:96; sourceSize.height:96 } onClicked:win.backFromPort() }
+                            Caption { Layout.fillWidth:true; text:"Моя библиотека / "+(win.localSelected.title || "") }
+                        }
+                        Text { text:win.localSelected.title || ""; color:win.ink; font.pixelSize:36; font.weight:Font.Bold; width:parent.width; wrapMode:Text.WordWrap; textFormat:Text.PlainText }
+                        Row { spacing:8
+                            Rectangle { width:localType.implicitWidth+24; height:27; radius:7; color:"#29443f"; Text { id:localType; anchors.centerIn:parent; text:win.localSelected.recordType==="rom"?"ROM":"Локальный порт"; color:win.accent; font.pixelSize:12 } }
+                            Rectangle { width:localPlatform.implicitWidth+24; height:27; radius:7; color:"#253b38"; Text { id:localPlatform; anchors.centerIn:parent; text:win.localSelected.platform || "Консоль"; color:win.accent; font.pixelSize:11 } }
+                        }
+                        RowLayout {
+                            width:parent.width; spacing:14
+                            Panel {
+                                Layout.fillWidth:true; Layout.preferredHeight:280; color:"#192632"
+                                Column { anchors.fill:parent; anchors.margins:12; spacing:8
+                                    Rectangle { width:parent.width; height:226; color:"#14212a"; radius:9; clip:true; ArtworkFrame { anchors.fill:parent; artwork:win.localSelected.art || ""; gameTitle:win.localSelected.title || ""; detailFit:true } }
+                                    Caption { text:win.localSelected.art?"Обложка из библиотеки":"Обложка не найдена"; width:parent.width }
+                                }
+                            }
+                            Panel {
+                                Layout.preferredWidth:Math.min(310,parent.width*.38); Layout.preferredHeight:280; color:"#202d39"; border.color:"#3d5060"
+                                Column { anchors.fill:parent; anchors.margins:17; spacing:11
+                                    LabelText { text:"Файл на консоли"; width:parent.width; font.pixelSize:21; font.weight:Font.Bold }
+                                    Caption { text:"Размер" }
+                                    LabelText { text:win.localSelected.demoSize || win.localSelected.size || "—"; font.pixelSize:26; font.weight:Font.DemiBold }
+                                    Rectangle { width:parent.width; height:1; color:"#34444e" }
+                                    Row { spacing:7; Image { source:"icons/check-active.svg"; width:16; height:16; sourceSize.width:64; sourceSize.height:64 } Caption { text:win.libraryStatus(win.localSelected); color:win.accent } }
+                                    LinkButton { objectName:"localRemoveButton"; text:"Удалить с консоли"; width:parent.width; enabled:win.canRemoveGame(win.localSelected); onClicked:win.requestConsoleDelete(win.localSelected) }
+                                    Caption { text:"Версия и точное соответствие записи в маркетплейсе не подтверждены."; width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone; color:"#d5b989" }
+                                }
+                            }
+                        }
+                        Panel {
+                            width:parent.width; height:localInfo.implicitHeight+34; color:"#182631"
+                            Column { id:localInfo; x:17; y:17; width:parent.width-34; spacing:12
+                                LabelText { text:"Информация"; font.pixelSize:20; font.weight:Font.Bold }
+                                Caption { text:"Путь к файлу"; color:win.accent }
+                                Text { text:win.localSelected.location || "—"; width:parent.width; color:win.ink; wrapMode:Text.WrapAnywhere; textFormat:Text.PlainText; font.pixelSize:13 }
+                                Caption { text:"Link обнаружил файл на консоли, но не будет подменять его другой версией из интернета."; width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                            }
+                        }
+                    }
+                    Column {
                         visible: win.page==="device"; width: content.inner; spacing: 16
                         Panel {
-                            width: parent.width; height: 222
+                            width: parent.width; height: services.deviceState==="busy" ? 260 : 222
+                            Behavior on height { NumberAnimation { duration:160; easing.type:Easing.OutCubic } }
                             RowLayout {
                                 anchors.fill: parent; anchors.margins: 22; spacing: 22
-                                Rectangle { width: 190; height: 121; radius: 22; color: "#2b3544"; border.color: "#516276"
-                                    Rectangle { anchors.centerIn: parent; width: 108; height: 83; radius: 6; color: "#121a20"; border.color: "#374650"; Text { anchors.centerIn: parent; text: "LINK"; color: win.accent; font.weight: Font.Bold; font.letterSpacing: 3; font.pixelSize: 19 } }
-                                    Text { anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: "+"; color: "#8197ae"; font.pixelSize: 37 }
-                                    Text { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: "••"; color: "#8197ae"; font.pixelSize: 22 }
+                                Item {
+                                    objectName:"deviceConsoleIllustration"
+                                    Layout.preferredWidth:224; Layout.preferredHeight:143
+                                    Canvas {
+                                        id:deviceConsole
+                                        anchors.fill:parent
+                                        onWidthChanged:requestPaint()
+                                        onHeightChanged:requestPaint()
+                                        onPaint:{
+                                            const ctx=getContext("2d");ctx.reset();ctx.clearRect(0,0,width,height)
+                                            const sx=width/290, sy=sx*1.10
+                                            ctx.save();ctx.translate(0,(height-150*sy)/2);ctx.scale(sx,sy)
+                                            const body="#2b3845", screen="#17212b", outline="#445663"
+                                            ctx.strokeStyle=outline;ctx.lineWidth=1.6
+                                            function rounded(x,y,w,h,r,fill) {
+                                                ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();ctx.fillStyle=fill;ctx.fill();ctx.stroke()
+                                            }
+                                            function cross(cx,cy,s) {
+                                                const a=s*.24,b=s*.5
+                                                ctx.beginPath();ctx.moveTo(cx-a,cy-b);ctx.lineTo(cx+a,cy-b);ctx.lineTo(cx+a,cy-a);ctx.lineTo(cx+b,cy-a);ctx.lineTo(cx+b,cy+a);ctx.lineTo(cx+a,cy+a);ctx.lineTo(cx+a,cy+b);ctx.lineTo(cx-a,cy+b);ctx.lineTo(cx-a,cy+a);ctx.lineTo(cx-b,cy+a);ctx.lineTo(cx-b,cy-a);ctx.lineTo(cx-a,cy-a);ctx.closePath();ctx.fillStyle=screen;ctx.fill();ctx.stroke()
+                                            }
+                                            function circle(cx,cy,r){ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.fillStyle=screen;ctx.fill();ctx.stroke()}
+                                            rounded(17,21,254,108,24,body)
+                                            rounded(81,35,126,79,8,screen)
+                                            cross(50,66,34)
+                                            circle(236,52,7);circle(250,66,7);circle(236,80,7);circle(222,66,7)
+                                            circle(51,103,10);circle(236,103,10)
+
+                                            ctx.restore()
+                                        }
+                                    }
+                                    Text { anchors.centerIn:parent; anchors.verticalCenterOffset:0; text:"LINK"; color:win.accent; font.weight:Font.Bold; font.letterSpacing:2.6; font.pixelSize:17 }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true; spacing: 10
                                     Caption { text: "ПОДКЛЮЧЕНИЕ УСТРОЙСТВА"; color: win.accent; font.letterSpacing: 1.5 }
-                                    LabelText { text: services.deviceState==="busy" ? "Чтение библиотеки..." : services.deviceState==="scanned" ? "Библиотека прочитана" : "Нет подключения"; font.pixelSize: 24; font.weight: Font.Bold; Layout.fillWidth: true }
-                                    Caption { text: services.deviceState==="scanned" ? services.deviceLabel + " · снимок библиотеки, сеанс закрыт" : "Чтение портов по SFTP (muOS) или с SD-карты. Без записи на консоль."; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone }
+                                    LabelText { text: services.deviceState==="busy" ? "Чтение библиотеки..." : services.deviceState==="scanned" ? (services.deviceTarget.firmware==="knulli"?"KNULLI":services.deviceTarget.firmware==="muos"?"muOS":"Консоль обнаружена") : "Нет подключения"; font.pixelSize: 24; font.weight: Font.Bold; Layout.fillWidth: true }
+                                    Caption { text: services.deviceState==="scanned" ? services.deviceLabel + " · библиотека прочитана" : services.deviceState==="busy"?"Проверяем соединение и содержимое консоли.":"Подключите консоль по кабелю, Wi-Fi или через карту памяти."; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone }
+                                    ColumnLayout {
+                                        visible:services.deviceState==="busy"; Layout.fillWidth:true; spacing:6
+                                        Caption { text:services.deviceProgress.label || "Подключение устройства"; Layout.fillWidth:true; color:win.accent }
+                                        ScanTrack { objectName:"deviceScanTrack"; Layout.fillWidth:true; active:services.deviceState==="busy"; completed:services.deviceProgress.done || 0; total:services.deviceProgress.total || 0 }
+                                    }
                                     RowLayout {
-                                        LinkButton { text: "Подключить по Wi-Fi"; primary: true; enabled: services.deviceState!=="busy" && !packages.installing && !romWorkflow.busy; onClicked: wifiDialog.open() }
-                                        LinkButton { text: "SD-карта"; enabled: services.deviceState!=="busy" && !packages.installing && !romWorkflow.busy; onClicked: sdDialog.open() }
-                                        LinkButton { text: "Сбросить"; visible: services.deviceState==="scanned"; onClicked: services.disconnectDevice() }
+                                        LinkButton { objectName:"connectDevice"; text:services.deviceState==="scanned"?"Подключить другое устройство":"Подключить устройство"; primary:true; enabled:services.deviceState!=="busy" && !packages.installing && !romWorkflow.busy; onClicked:connectDialog.open() }
+                                        LinkButton { text: "Отключить"; visible: services.deviceState==="scanned"; onClicked: services.disconnectDevice() }
                                     }
                                 }
                             }
                         }
                         Panel {
-                            width: parent.width; height: 130
-                            Column { anchors.fill: parent; anchors.margins: 20; spacing: 10
-                                LabelText { text: "AnberHub на консоли"; font.pixelSize: 19; font.weight: Font.Bold }
-                                Caption { text: "Установка и обновление официального ARM64-пакета"; width: parent.width }
-                                LinkButton { text: "Установить / обновить"; enabled: false }
+                            width:parent.width; height:hubBody.implicitHeight+40
+                            Column {
+                                id:hubBody; x:20; y:20; width:parent.width-40; spacing:11
+                                LabelText { text:"AnberHub на консоли"; font.pixelSize:19; font.weight:Font.Bold }
+                                Caption { width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone; text:services.deviceTarget.hubPresent ? "Обнаружен AnberHub"+(services.deviceTarget.hubVersion?" "+services.deviceTarget.hubVersion:"")+". Обновление будет доступно после проверки состава установки." : win.usbStageSupported?"Установка проверенного локального ARM64-релиза без изменения прошивки.":"Подключите поддерживаемую консоль по USB для установки AnberHub." }
+                                Flow {
+                                    width:parent.width; spacing:8
+                                    LinkButton { objectName:"installAnberHub"; text:services.deviceTarget.hubPresent?"Обновить AnberHub":"Установить AnberHub"; primary:enabled; enabled:win.usbStageSupported && !services.deviceTarget.hubPresent && !packages.installing && !romWorkflow.busy && packages.hubRemovalState!=="checking"; onClicked:hubConfirm.open() }
+                                    LinkButton { objectName:"removeAnberHub"; text:"Удалить AnberHub"; visible:!!services.deviceTarget.hubPresent; enabled:win.usbStageSupported && !packages.installing && !romWorkflow.busy && packages.hubRemovalState!=="checking"; onClicked:{hubRemoveDialog.open();packages.checkHubRemoval(services.deviceTarget.serial)} }
+
+                                }
+                                Column {
+                                    width:parent.width; visible:packages.installing; spacing:7
+                                    Caption { text:packages.installMessage; width:parent.width }
+                                    TransferTrack { width:parent.width; percent:packages.installPercent }
+                                }
                             }
                         }
                     }
@@ -1661,13 +2158,17 @@ ApplicationWindow {
                         objectName: "libraryPage"
                         visible: win.page==="library"; width: content.inner; spacing: 15
                         property string location: "console"
-                        property var selectedIds: []
-                        property var games: location==="pc" ? backend.cachedLibrary(packages.cachedIds) : services.preview ? backend.demoLibrary() : services.library
-                        function toggleSelection(id) { selectedIds=selectedIds.includes(id)?selectedIds.filter(x=>x!==id):selectedIds.concat([id]) }
+                        property var pcSelectedIds: []
+                        property var consoleSelectedIds: []
+                        readonly property var selectedIds: location==="pc" ? pcSelectedIds : consoleSelectedIds
+                        function setSelectedIds(ids) { if(location==="pc")pcSelectedIds=ids;else consoleSelectedIds=ids }
+                        property var games: location==="pc" ? backend.cachedLibrary(packages.cachedIds) : services.preview ? backend.demoLibrary() : services.library.map(g=>Object.assign({},g,packages.updateSerial===services.deviceTarget.serial?(packages.updateChecks[g.id] || {}):{}))
+                        function toggleSelection(id) { if(selectedIds.includes(id))setSelectedIds(selectedIds.filter(x=>x!==id));else if(location==="pc" || selectedIds.length<128)setSelectedIds(selectedIds.concat([id])) }
                         function selectVisible() {
                             const ids=filtered.map(g=>g.id)
                             const all=ids.length && ids.every(id=>selectedIds.includes(id))
-                            selectedIds=all ? selectedIds.filter(id=>!ids.includes(id)) : Array.from(new Set(selectedIds.concat(ids)))
+                            const next=all ? selectedIds.filter(id=>!ids.includes(id)) : Array.from(new Set(selectedIds.concat(ids)))
+                            setSelectedIds(location==="console"?next.slice(0,128):next)
                         }
                         function changeLocation(next) { if(next===location)return; location=next; updatesOnly=false; query=""; librarySearch.clear() }
                         property string query: ""
@@ -1695,7 +2196,9 @@ ApplicationWindow {
                             Item { Layout.fillWidth:true }
                         }
                         Panel {
-                            width: parent.width; height: win.libraryLayout==="classic"?132:94
+                            readonly property bool scanning:libraryPage.location==="pc" ? packages.cacheState==="checking" : services.deviceState==="busy"
+                            width: parent.width; height: (win.libraryLayout==="classic"?132:94)+(scanning?30:0)
+                            Behavior on height { NumberAnimation { duration:160; easing.type:Easing.OutCubic } }
                             color: "#192632"
                             RowLayout {
                                 anchors.fill: parent; anchors.margins: 16; spacing: 14
@@ -1705,10 +2208,15 @@ ApplicationWindow {
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 5
-                                    LabelText { text: libraryPage.location==="pc" ? "Скачанные пакеты" : services.preview ? "Демо-библиотека" : services.deviceState==="scanned" ? "Игры на консоли" : "Консоль не подключена"; font.pixelSize: 20; font.weight: Font.Bold; Layout.fillWidth: true }
-                                    Caption { text: libraryPage.location==="pc" ? (packages.cacheState==="checking" ? "Проверяем сохранённые пакеты..." : "ZIP хранятся на ПК. Установка доступна через PortMaster после выбора консоли.") : services.preview ? "Показаны примеры игр" : services.deviceState==="scanned" ? services.deviceLabel+" · найдены локальные лаунчеры; игровые файлы не проверены" : "Подключите консоль или выберите SD-карту."; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: "#d5b989" }
+                                    LabelText { text:libraryPage.location==="pc"?"Локальные пакеты":services.preview?"Демо-библиотека":services.deviceState==="scanned"?"Игры на консоли":services.deviceState==="busy"?"Обновление библиотеки":services.deviceState==="stale"?"Последний снимок библиотеки":"Устройство не подключено"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+                                    Caption { text:libraryPage.location==="pc"?(packages.cacheState==="checking"?"Проверяем сохранённые пакеты...":"ZIP сохранены на ПК. Перенос на консоль выполняется отдельно."):services.preview?"Данные для демонстрации":services.deviceState==="scanned"?services.deviceLabel+" · "+(packages.updateSerial===services.deviceTarget.serial && Object.keys(packages.updateChecks).length ? "проверено версий: "+Object.keys(packages.updateChecks).length+" из "+services.library.filter(g=>g.recordType==="port").length : "версии не проверены"):services.deviceState==="busy"?"Чтение хранилища; текущий список сохранён.":services.deviceState==="stale"?"Не удалось обновить библиотеку. Можно повторить попытку.":"Подключите консоль или выберите SD-карту."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone; color:"#d5b989" }
+                                    ColumnLayout {
+                                        visible:libraryPage.location==="pc" ? packages.cacheState==="checking" : services.deviceState==="busy"; Layout.fillWidth:true; spacing:4
+                                        Caption { text:libraryPage.location==="pc" ? "Проверка локальных пакетов…" : (services.deviceProgress.label || "Обновление библиотеки"); Layout.fillWidth:true; color:win.accent }
+                                        ScanTrack { objectName:"libraryScanTrack"; Layout.fillWidth:true; active:parent.visible; completed:libraryPage.location==="pc"?(packages.cacheProgress.done || 0):(services.deviceProgress.done || 0); total:libraryPage.location==="pc"?(packages.cacheProgress.total || 0):(services.deviceProgress.total || 0) }
+                                    }
                                 }
-                                LinkButton { text: services.deviceState==="scanned" ? "Устройства" : "Подключить консоль"; primary: true; onClicked: win.page="device" }
+                                LinkButton { text: services.deviceTarget.kind ? "Устройства" : "Подключить консоль"; primary:true; onClicked:win.page="device" }
                             }
                         }
                         RowLayout {
@@ -1722,8 +2230,27 @@ ApplicationWindow {
                                 background: Rectangle { radius: 9; color: "#1a222e"; border.color: parent.activeFocus ? win.accent : win.border }
                                 onTextChanged: libraryPage.query=text
                             }
-                            LinkButton { objectName: "libraryUpdatesFilter"; visible: libraryPage.location==="console"; text: services.preview ? "Обновления · "+libraryPage.updates : "Версии не проверены"; enabled: services.preview; selected: libraryPage.updatesOnly; onClicked: libraryPage.updatesOnly=!libraryPage.updatesOnly }
+                            LinkButton { objectName: "libraryUpdatesFilter"; visible: libraryPage.location==="console"; text: "Обновления · "+libraryPage.updates; enabled: services.preview || libraryPage.updates>0; selected: libraryPage.updatesOnly; onClicked: libraryPage.updatesOnly=!libraryPage.updatesOnly }
                             Caption { text: libraryPage.filtered.length+" / "+libraryPage.games.length; color: win.accent }
+                            LinkButton {
+                                id:libraryRefresh
+                                objectName:"libraryRefresh"
+                                readonly property bool refreshing:libraryPage.location==="pc"?packages.cacheState==="checking":services.deviceState==="busy"
+                                text:""; Accessible.name:"Обновить библиотеку"; hoverEnabled:true
+                                Layout.preferredWidth:38; Layout.preferredHeight:34
+                                leftPadding:8; rightPadding:8; topPadding:6; bottomPadding:6
+                                enabled:!refreshing && !packages.installing && !packages.cacheBusy && !romWorkflow.busy && packages.hubRemovalState!=="checking" && (libraryPage.location==="pc" || !!services.deviceTarget.kind)
+                                contentItem:Image {
+                                    source:"icons/refresh-cw.svg"; mirror:true; fillMode:Image.PreserveAspectFit; sourceSize.width:80; sourceSize.height:80
+                                    RotationAnimation on rotation { running:libraryRefresh.refreshing && libraryRefresh.visible; from:0; to:360; duration:850; loops:Animation.Infinite }
+                                }
+                                onClicked:{
+                                    if(libraryPage.location==="pc")packages.refreshCache()
+                                    else if(["wifi","knulli_wifi"].includes(services.deviceTarget.kind))wifiRefreshDialog.open()
+                                    else services.refreshDevice()
+                                }
+                                SmoothTip { visible:libraryRefresh.hovered; text:"Обновить библиотеку" }
+                            }
                             Repeater {
                                 model: [{key:"table",icon:"library-table",hint:"Таблица"},{key:"artwork",icon:"library-grid",hint:"Сетка обложек"}]
                                 delegate: LinkButton {
@@ -1744,19 +2271,21 @@ ApplicationWindow {
                         }
                         Panel {
                             objectName:"pcBatchActions"
-                            visible:libraryPage.location==="pc"
+                            visible:libraryPage.location==="pc" || services.deviceState==="scanned" || services.preview
                             width:parent.width; height:64; color:"#182631"
                             RowLayout {
                                 anchors.fill:parent; anchors.margins:10; spacing:8
                                 LinkButton { objectName:"pcSelectAll"; text:libraryPage.filtered.length && libraryPage.filtered.every(g=>libraryPage.selectedIds.includes(g.id)) ? "Снять выбор" : "Выбрать все"; enabled:libraryPage.filtered.length>0; onClicked:libraryPage.selectVisible() }
                                 Caption { text:"Выбрано: "+libraryPage.selectedIds.length; Layout.fillWidth:true; color:win.accent }
-                                LinkButton { objectName:"pcBatchInstall"; text:"Установить на консоль"; primary:enabled; enabled:win.canInstallIds(libraryPage.selectedIds); onClicked:win.requestInstall(libraryPage.selectedIds) }
-                                LinkButton { text:"Обновить"; enabled:false }
-                                LinkButton { objectName:"pcBatchDelete"; text:"Удалить"; enabled:libraryPage.selectedIds.length>0 && !packages.cacheBusy && !packages.installing; onClicked:win.requestDelete(libraryPage.selectedIds) }
+                                LinkButton { objectName:"pcBatchInstall"; visible:libraryPage.location==="pc"; text:"Установить на консоль"; primary:enabled; enabled:win.canInstallIds(libraryPage.selectedIds); onClicked:win.requestInstall(libraryPage.selectedIds) }
+                                LinkButton { objectName:"consoleBatchUpdate"; visible:libraryPage.location==="console"; text:"Проверить версии"; enabled:win.canCheckUpdates(libraryPage.selectedIds.length ? libraryPage.selectedIds : libraryPage.games.map(g=>g.id)); onClicked:win.checkConsoleUpdates(libraryPage.selectedIds.length ? libraryPage.selectedIds : libraryPage.games.map(g=>g.id)) }
+                                LinkButton { objectName:"consoleApplyUpdates"; visible:libraryPage.location==="console" && libraryPage.updates>0; text:"Обновить"; primary:enabled; enabled:win.canApplyUpdates(libraryPage.selectedIds.length ? libraryPage.selectedIds : libraryPage.games.map(g=>g.id)); onClicked:win.requestConsoleUpdates(libraryPage.selectedIds.length ? libraryPage.selectedIds : libraryPage.games.map(g=>g.id)); SmoothTip { visible:parent.hovered && !parent.enabled; text:"Нужен исходный проверенный ZIP самостоятельного порта" } }
+                                LinkButton { visible:libraryPage.location==="pc"; text:"Обновить"; enabled:false }
+                                LinkButton { objectName:"pcBatchDelete"; text:"Удалить"; enabled:libraryPage.location==="pc"?(libraryPage.selectedIds.length>0 && !packages.cacheBusy && !packages.installing):win.canBatchRemove(libraryPage.selectedIds); onClicked:libraryPage.location==="pc"?win.requestDelete(libraryPage.selectedIds):win.requestBatchConsoleDelete(libraryPage.selectedIds) }
                             }
                         }
                         Panel {
-                            visible: libraryPage.location==="pc" && packages.installing
+                            visible: packages.installing && packages.deviceJobs.length===0
                             width:parent.width; height:74; color:"#182631"
                             ColumnLayout {
                                 anchors.fill:parent; anchors.margins:10; spacing:6
@@ -1769,6 +2298,7 @@ ApplicationWindow {
                                 TransferTrack { Layout.fillWidth:true; percent:packages.installPercent }
                             }
                         }
+                        DeviceJobsPanel { objectName:"libraryDeviceJobs"; width:parent.width }
                         Column {
                             objectName: "libraryClassic"
                             visible: win.libraryLayout==="classic"; width: parent.width; spacing: 12
@@ -1794,10 +2324,10 @@ ApplicationWindow {
                                         height: 31; width: parent.width
                                         RowLayout {
                                             anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 12
-                                            Item { visible:libraryPage.location==="pc"; Layout.preferredWidth:22 } Caption { text: "ИГРА"; Layout.fillWidth: true; font.letterSpacing: 0.8 }
+                                            Item { Layout.preferredWidth:22 } Caption { text: "ИГРА"; Layout.fillWidth: true; font.letterSpacing: 0.8 }
                                             Caption { text: "РАЗМЕР"; Layout.preferredWidth: 75; Layout.minimumWidth: 75; Layout.maximumWidth: 75; font.letterSpacing: 0.6 }
                                             Caption { text: "СОСТОЯНИЕ"; Layout.preferredWidth: 142; Layout.minimumWidth: 142; Layout.maximumWidth: 142; font.letterSpacing: 0.6 }
-                                            Item { Layout.preferredWidth: 119; Layout.minimumWidth: 119; Layout.maximumWidth: 119 }
+                                            Item { Layout.preferredWidth: 144; Layout.minimumWidth: 144; Layout.maximumWidth: 144 }
                                         }
                                     }
                                     Rectangle { width: parent.width; height: 1; color: "#30404c" }
@@ -1834,14 +2364,15 @@ ApplicationWindow {
                                             Rectangle {
                                                 width: parent.width; height: 108; radius: 8; color: libCard.modelData.color; clip: true
                                                 ArtworkFrame { anchors.fill: parent; artwork: libCard.modelData.art; gameTitle: libCard.modelData.title; portraitHint: win.portraitSource(libCard.modelData.source) }
+                                                MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked:win.openLibraryGame(libCard.modelData) }
                                                 Rectangle {
                                                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 7; radius: 5
                                                     color: libCard.modelData.updateAvailable?"#493c2d":"#203f38"; height: 24; width: cardStatus.implicitWidth+14
-                                                    Text { id: cardStatus; anchors.centerIn: parent; text: services.preview ? (libCard.modelData.updateAvailable?"Обновление":"Установлено") : "Лаунчер найден"; font.pixelSize: 11; color: libCard.modelData.updateAvailable?"#e7c182":win.accent }
+                                                    Text { id: cardStatus; anchors.centerIn: parent; text:win.libraryStatus(libCard.modelData); font.pixelSize: 11; color: libCard.modelData.updateAvailable?"#e7c182":win.accent }
                                                 }
                                             }
-                                            LabelText { text: libCard.modelData.title; font.weight: Font.DemiBold; font.pixelSize: 15; width: parent.width }
-                                            RowLayout { width: parent.width; Caption { text: libCard.modelData.source; Layout.fillWidth: true } Caption { text: libCard.modelData.demoSize } }
+                                            LabelText { text: libCard.modelData.title; font.weight: Font.DemiBold; font.pixelSize: 15; width: parent.width; MouseArea { objectName:"libraryOpen_artwork_"+libCard.index; anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked:win.openLibraryGame(libCard.modelData) } }
+                                            RowLayout { width: parent.width; Caption { text:libCard.modelData.recordType==="rom" ? libCard.modelData.platform : libCard.modelData.source; Layout.fillWidth:true } Caption { text: libCard.modelData.demoSize } }
                                             Rectangle { width: parent.width; height: 1; color: "#2c3d48" }
                                             RowLayout { width: parent.width; PCSelection { gameId:libCard.modelData.id } Item { Layout.fillWidth: true } LibraryActions { game: libCard.modelData; suffix: "artwork_"+libCard.index } }
                                         }
@@ -1861,6 +2392,7 @@ ApplicationWindow {
                         property int sourceWidth: 110
                         property int statusWidth: 170
                         property int actionWidth: 36
+                        DeviceJobsPanel { objectName:"downloadsDeviceJobs"; width:parent.width }
                         Panel {
                             width: parent.width; height: queueBody.implicitHeight+32
                             radius: 14; color: "#182631"
@@ -1982,180 +2514,152 @@ ApplicationWindow {
                         LinkButton { visible: !downloadsPage.tableMode; text: "В маркетплейс"; primary: true; onClicked: win.page="market" }
                     }
                     Column {
-                        id: bridgePage
-                        objectName: "bridgePage"
-                        visible: win.page==="steam"; width: content.inner; spacing: 14
-                        property var recipes: backend.recipes()
-                        function scanDemo() { services.scanBridge() }
-                        Column {
-                            objectName: "bridgeClassic"
-                            visible: win.bridgeLayout==="classic"; width: parent.width; spacing: 14
-                        Panel { width: parent.width; height: 142
-                            Column { anchors.fill: parent; anchors.margins: 20; spacing: 9
-                                LabelText { text: "Steam Bridge"; font.pixelSize: 23; font.weight: Font.Bold }
-                                Caption { text: "Семь поддерживаемых рецептов из существующего Link. Рецепты — не подтверждение владения играми."; width: parent.width; wrapMode: Text.WordWrap; elide: Text.ElideNone }
-                                LinkButton { text: "Найти установленные игры"; primary: true; onClicked: win.demoMessage("Поиск по Steam и GOG будет подключён к проверенному Python-ядру. Этот прототип не читает аккаунты.") }
+                        id:bridgePage
+                        objectName:"bridgePage"
+                        visible:win.page==="steam"; width:content.inner; spacing:14
+                        property var matches:services.bridgeMatches.items || []
+                        function coverOptions(game) {
+                            const installed=services.library.find(g=>g.catalogId===(game.catalogId || game.id))
+                            return [installed && installed.art, game.bridgeArt, game.art, (backend.entryById(game.catalogId || game.id) || {}).art].filter((a,i,list)=>!!a && list.indexOf(a)===i)
+                        }
+                        function libraryStatus() {
+                            switch(services.bridgeMatches.ownedState) {
+                                case "visible": return "В открытом списке Steam: "+(services.bridgeMatches.publicCount || 0)+" игр. Это не подтверждение покупки."
+                                case "login_required": return "Steam требует вход даже для публичного списка. Можно использовать Web API."
+                                case "private": return "Игровые данные профиля закрыты."
+                                case "unavailable": return "Список Steam недоступен. Проверьте публичность игровых данных."
+                                case "invalid": return "Некорректный профиль Steam или данные Web API."
+                                default: return "Публичный список игр Steam можно проверить с вашего согласия."
                             }
                         }
-                        Repeater {
-                            model: bridgePage.recipes
-                            delegate: Panel {
-                                required property var modelData
-                                required property int index
-                                width: content.inner; height: 73
-                                RowLayout { anchors.fill: parent; anchors.margins: 10; spacing: 12
-                                    Image { Layout.preferredWidth: 82; Layout.preferredHeight: 48; source: modelData.art; fillMode: Image.PreserveAspectFit }
-                                    ColumnLayout { Layout.fillWidth: true; LabelText { text: modelData.title; font.weight: Font.DemiBold; Layout.fillWidth: true } Caption { text: "Рецепт переноса оригинальных файлов" } }
-                                    LinkButton { objectName: "bridgeDetailClassic_"+index; text: "Подробнее"; onClicked: win.openGame(modelData) }
-                                }
+                        function stateLabel(game) {
+                            switch(game.matchState) {
+                                case "verified": return "Файлы проверены"
+                                case "layout_mismatch": return "Несовместимая сборка"
+                                case "not_installed": return "Не установлена"
+                                default: return "Требуется проверка"
                             }
                         }
+                        function reasonLabel(game) {
+                            if(String(game.matchReason || "").includes("Windows/XNA"))return "Steam Windows/XNA не соответствует требованиям этого порта."
+                            if(String(game.matchReason || "").includes("OpenGL/FNA"))return "OpenGL/FNA найдена, но Steamworks на ARM не проверен. Для этого порта нужна совместимая DRM-free версия."
+                            if(game.matchState==="layout_mismatch")return "Проверка структуры файлов не пройдена."
+                            if(game.matchState==="candidate")return "Совпадение названия; рецепт переноса пока не проверен."
+                            if(game.matchState==="verified")return "Есть проверенный рецепт для локальных файлов."
+                            if(game.matchState==="not_installed")return "Сначала установка через официальный клиент Steam."
+                            return game.matchReason || ""
                         }
-                        Column {
-                            objectName: "bridgeLibrary"
-                            visible: win.bridgeLayout==="library"; width: parent.width; spacing: 16
-                            Panel {
-                                width: parent.width; height: localSourceBody.implicitHeight+32; color: "#192632"
-                                Column {
-                                    id: localSourceBody
-                                    anchors.fill: parent; anchors.margins: 16; spacing: 11
-                                    RowLayout {
-                                        width: parent.width; spacing: 10
-                                        ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 5
-                                            LabelText { text: "Локальные источники"; font.pixelSize: 20; font.weight: Font.Bold; Layout.fillWidth: true }
-                                            Caption { text: "Проверка установленных игр на этом компьютере"; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone }
-                                        }
-                                        LinkButton { objectName: "bridgeScanLibrary"; text: services.bridgeState==="busy" ? "Поиск..." : "Найти игры"; primary: true; enabled: services.bridgeState!=="busy"; onClicked: bridgePage.scanDemo() }
+                        function openCatalog(game) {
+                            const entry=backend.entryById(game.catalogId || game.id)
+                            if(entry.id)win.openGame(entry,game)
+                        }
+                        function installThroughSteam(game) {
+                            const appid=String(game.appId || "")
+                            if(!/^[1-9][0-9]{0,9}$/.test(appid) || game.installUri!=="steam://install/"+appid || game.matchState!=="not_installed")return
+                            Qt.openUrlExternally(game.installUri)
+                        }
+                        Panel {
+                            width:parent.width; height:bridgeSources.implicitHeight+32; color:"#192632"
+                            Column {
+                                id:bridgeSources; x:16; y:16; width:parent.width-32; spacing:12
+                                RowLayout {
+                                    width:parent.width; spacing:12
+                                    ColumnLayout {
+                                        Layout.fillWidth:true; spacing:5
+                                        LabelText { text:"Локальные источники"; font.pixelSize:21; font.weight:Font.Bold; Layout.fillWidth:true }
+                                        Caption { text:"Поиск установленных игр и совместимых портов"; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
                                     }
-                                    RowLayout {
-                                        width: parent.width; spacing: 12
-                                        Repeater {
-                                            model: ["Steam","GOG"]
-                                            delegate: Rectangle {
-                                                required property string modelData
-                                                Layout.fillWidth: true; Layout.preferredHeight: 55; radius: 9
-                                                color: "#202d39"; border.color: "#34444e"
-                                                RowLayout { anchors.fill: parent; anchors.margins: 12; spacing: 10
-                                                    Image { source: "icons/hard-drive.svg"; Layout.preferredWidth: 22; Layout.preferredHeight: 22; sourceSize.width: 64; sourceSize.height: 64 }
-                                                    LabelText { text: modelData; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                                                    Caption { text: services.bridgeState==="busy" ? "Поиск..." : services.bridgeState==="complete" ? Object.values(services.bridgeMatches).filter(m=>m.some(x=>x.store===modelData)).length+" найдено" : services.bridgeState==="error" ? "Ошибка" : "Не проверено"; color: services.bridgeState==="complete" ? win.accent : "#d5b989" }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Caption { text: "Только локальные метаданные; вход в Steam/GOG не требуется"; color: win.muted }
+                                    LinkButton { objectName:"bridgeScanLibrary"; text:services.bridgeState==="busy"?"Поиск...":"Найти игры"; primary:true; enabled:services.bridgeState!=="busy"; onClicked:services.scanBridge() }
                                 }
-                            }
-                            RowLayout {
-                                width: parent.width
-                                LabelText { text: "Совместимые порты"; font.pixelSize: 20; font.weight: Font.Bold; Layout.fillWidth: true }
-                                Caption { text: bridgePage.recipes.length + " рецептов"; color: win.accent }
-                            }
-                            Panel {
-                                width: parent.width; height: compatibleList.implicitHeight+20; color: "#182631"
-                                Column {
-                                    id: compatibleList
-                                    x: 10; y: 10; width: parent.width-20; spacing: 0
+                                RowLayout {
+                                    width:parent.width; spacing:12
                                     Repeater {
-                                        model: bridgePage.recipes
-                                        delegate: Rectangle {
-                                            id: compatibleRow
-                                            required property var modelData
-                                            required property int index
-                                            width: parent.width; height: 62; radius: 8; color: "#182631"
-                                            HoverHandler { id: bridgeRowHover; acceptedDevices: PointerDevice.Mouse; blocking: false }
-                                            Rectangle { anchors.fill: parent; radius: parent.radius; color: "#20323c"; opacity: bridgeRowHover.hovered?1:0; Behavior on opacity { NumberAnimation { duration: 180 } } }
+                                        model:["Steam","GOG"]
+                                        delegate:Rectangle {
+                                            required property string modelData
+                                            Layout.fillWidth:true; Layout.preferredHeight:55; radius:9; color:"#202d39"; border.color:"#34444e"
                                             RowLayout {
-                                                anchors.fill: parent; anchors.margins: 9; spacing: 12
-                                                Rectangle {
-                                                    Layout.preferredWidth: 90; Layout.preferredHeight: 44; radius: 6; color: compatibleRow.modelData.color; clip: true
-                                                    ArtworkFrame { anchors.fill: parent; artwork: compatibleRow.modelData.art; gameTitle: compatibleRow.modelData.title; portraitHint: win.portraitSource(compatibleRow.modelData.source) }
-                                                }
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 3
-                                                    LabelText { text: compatibleRow.modelData.title; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                                                    Caption { text: "Оригинал: "+compatibleRow.modelData.originalTitle; Layout.fillWidth: true }
-                                                }
-                                                Caption { text: services.bridgeState==="complete" ? ((services.bridgeMatches[compatibleRow.modelData.id] || []).map(x=>x.store).join(" / ") || "Не найдено") : services.bridgeState==="busy" ? "Поиск..." : "Источник не проверен"; color: (services.bridgeMatches[compatibleRow.modelData.id] || []).length ? win.accent : "#d5b989" }
-                                                LinkButton { objectName: "bridgeDetailLibrary_"+compatibleRow.index; text: "Подробнее"; onClicked: win.openGame(compatibleRow.modelData) }
+                                                anchors.fill:parent; anchors.margins:12; spacing:9
+                                                Image { source:"icons/hard-drive.svg"; Layout.preferredWidth:22; Layout.preferredHeight:22; sourceSize.width:64; sourceSize.height:64 }
+                                                LabelText { text:modelData; font.weight:Font.DemiBold; Layout.fillWidth:true }
+                                                Caption { text:services.bridgeState==="busy"?"Поиск…":services.bridgeState==="complete"?((services.bridgeMatches.installedCounts || {})[modelData] || 0)+" установлено · "+((services.bridgeMatches.compatibleCounts || {})[modelData] || 0)+" совп.":services.bridgeState==="error"?"Ошибка":"Не проверено"; color:services.bridgeState==="complete"?win.accent:win.muted }
                                             }
-                                            Rectangle { visible: compatibleRow.index<bridgePage.recipes.length-1; x: 9; width: parent.width-18; height: 1; color: "#2c3d48"; anchors.bottom: parent.bottom }
                                         }
                                     }
+                                }
+                                RowLayout {
+                                    width:parent.width; spacing:9
+                                    Caption {
+                                        text:bridgePage.libraryStatus()
+                                        Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone; color:services.bridgeMatches.ownedState==="visible"?win.accent:win.muted
+                                    }
+                                    LinkButton { objectName:"bridgeOwned"; text:services.bridgeMatches.ownedState==="visible"?"Обновить библиотеку Steam":"Импорт библиотеки Steam"; enabled:services.bridgeState!=="busy"; onClicked:steamOwnedDialog.open() }
+                                    LinkButton { visible:!!services.bridgeMatches.ownedState && services.bridgeMatches.ownedState!=="not_requested"; text:"Отключить"; enabled:services.bridgeState!=="busy"; onClicked:services.clearBridgeAccount() }
                                 }
                             }
                         }
-                        Column {
-                            objectName: "bridgeGuided"
-                            visible: win.bridgeLayout==="guided"; width: parent.width; spacing: 14
-                            Panel {
-                                width: parent.width; height: 184; color: "#192632"
-                                Column {
-                                    anchors.fill: parent; anchors.margins: 16; spacing: 11
-                                    LabelText { text: "Перенос оригинальных файлов"; font.pixelSize: 20; font.weight: Font.Bold; width: parent.width }
-                                    RowLayout {
-                                        width: parent.width; spacing: 12
-                                        Repeater {
-                                            model: [{n:"01",title:"Найти игры",note:"Steam / GOG на ПК"},{n:"02",title:"Выбрать порт",note:"Проверить файлы"},{n:"03",title:"Передать",note:"На подключённую консоль"}]
-                                            delegate: Rectangle {
-                                                required property var modelData
-                                                Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: 64; radius: 8; color: "#202d39"; border.color: "#34444e"
-                                                RowLayout {
-                                                    anchors.fill: parent; anchors.margins: 9; spacing: 9
-                                                    Rectangle {
-                                                        Layout.preferredWidth: 30; Layout.preferredHeight: 30; radius: 8; color: "#294842"
-                                                        Text { anchors.centerIn: parent; text: modelData.n; font.pixelSize: 13; font.weight: Font.Bold; color: win.accent }
-                                                    }
-                                                    ColumnLayout {
-                                                        Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 3
-                                                        LabelText { text: modelData.title; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                                                        Caption { text: modelData.note; Layout.fillWidth: true }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    RowLayout {
-                                        width: parent.width; spacing: 12
-                                        LinkButton { objectName: "bridgeScanGuided"; text: "Найти установленные игры"; primary: true; onClicked: bridgePage.scanDemo() }
-                                        Caption { text: "Демо · ПК не проверен"; color: "#d5b989"; Layout.fillWidth: true }
-                                    }
-                                }
-                            }
-                            RowLayout {
-                                width: parent.width
-                                LabelText { text: "Поддерживаемые порты"; font.pixelSize: 20; font.weight: Font.Bold; Layout.fillWidth: true }
-                                Caption { text: bridgePage.recipes.length+" рецептов"; color: win.accent }
-                            }
-                            Grid {
-                                id: guideGrid
-                                width: parent.width; columns: width>=850?4:3; columnSpacing: 12; rowSpacing: 12
+                        RowLayout {
+                            width:parent.width; spacing:10
+                            LabelText { text:"Найденные игры"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+                            Caption { text:bridgePage.matches.length+" "+(bridgePage.matches.length%100>=11 && bridgePage.matches.length%100<=14?"совпадений":bridgePage.matches.length%10===1?"совпадение":bridgePage.matches.length%10>=2 && bridgePage.matches.length%10<=4?"совпадения":"совпадений"); color:win.accent }
+                        }
+                        Panel {
+                            width:parent.width; height:Math.max(112,compatibleList.implicitHeight+20); color:"#182631"
+                            Column {
+                                id:compatibleList; x:10; y:10; width:parent.width-20; spacing:0
                                 Repeater {
-                                    model: bridgePage.recipes
-                                    delegate: Panel {
-                                        id: bridgeCard
+                                    model:bridgePage.matches
+                                    delegate:Rectangle {
+                                        id:compatibleRow
+                                        objectName:"bridgeGameRow_"+index
                                         required property var modelData
                                         required property int index
-                                        objectName: "bridgeDetailGuided_"+index
-                                        width: (guideGrid.width-(guideGrid.columns-1)*guideGrid.columnSpacing)/guideGrid.columns
-                                        height: bridgeCardBody.implicitHeight+16; radius: 12
-                                        color: cardBridgeMouse.containsMouse ? "#223640" : "#182631"
-                                        border.color: cardBridgeMouse.containsMouse ? "#548d80" : win.border
-                                        Behavior on color { ColorAnimation { duration: 180 } }
-                                        Behavior on border.color { ColorAnimation { duration: 180 } }
-                                        Column {
-                                            id: bridgeCardBody
-                                            x: 8; y: 8; width: parent.width-16; spacing: 7
+                                        width:parent.width; height:Math.max(76,bridgeRowLayout.implicitHeight+18); radius:8; color:"#182631"
+                                        HoverHandler { id:bridgeRowHover; acceptedDevices:PointerDevice.Mouse; blocking:false; cursorShape:Qt.PointingHandCursor }
+                                        MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked:bridgePage.openCatalog(compatibleRow.modelData) }
+                                        Rectangle { anchors.fill:parent; radius:parent.radius; color:"#20323c"; opacity:bridgeRowHover.hovered?1:0; Behavior on opacity { NumberAnimation { duration:180 } } }
+                                        RowLayout {
+                                            id:bridgeRowLayout; anchors.fill:parent; anchors.margins:9; spacing:12
                                             Rectangle {
-                                                width: parent.width; height: 86; radius: 7; color: bridgeCard.modelData.color; clip: true
-                                                ArtworkFrame { anchors.fill: parent; artwork: bridgeCard.modelData.art; gameTitle: bridgeCard.modelData.title; portraitHint: win.portraitSource(bridgeCard.modelData.source) }
+                                                Layout.preferredWidth:92; Layout.preferredHeight:58; radius:6; color:compatibleRow.modelData.color || "#263c43"; clip:true
+                                                ArtworkFrame {
+                                                        id:bridgeRowArt; objectName:"bridgeArt_"+compatibleRow.index; anchors.fill:parent
+                                                        property var choices:bridgePage.coverOptions(compatibleRow.modelData)
+                                                        property int choiceIndex:0
+                                                        onChoicesChanged:choiceIndex=0
+                                                        artwork:choices[choiceIndex] || ""
+                                                        onFailedChanged:if(failed && choiceIndex+1<choices.length)choiceIndex++
+                                                        gameTitle:compatibleRow.modelData.title || compatibleRow.modelData.originalTitle
+                                                        portraitHint:win.portraitSource(compatibleRow.modelData.source)
+                                                    }
                                             }
-                                            LabelText { text: bridgeCard.modelData.title; width: parent.width; font.weight: Font.DemiBold }
-                                            Caption { text: "Оригинал: "+bridgeCard.modelData.originalTitle; width: parent.width }
-                                            Caption { text: "Не проверено"; width: parent.width; color: "#d5b989"; font.pixelSize: 11 }
+                                            ColumnLayout {
+                                                Layout.fillWidth:true; Layout.minimumWidth:0; spacing:4
+                                                LabelText { text:compatibleRow.modelData.title || compatibleRow.modelData.originalTitle; font.weight:Font.DemiBold; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                                                Caption { text:(compatibleRow.modelData.store || "")+" · "+(compatibleRow.modelData.originalTitle || "Оригинал"); Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                                                Caption { visible:!!compatibleRow.modelData.matchReason; text:bridgePage.reasonLabel(compatibleRow.modelData); Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                                            }
+                                            ColumnLayout {
+                                                Layout.preferredWidth:132; Layout.minimumWidth:108; spacing:5
+                                                Caption { text:bridgePage.stateLabel(compatibleRow.modelData); color:compatibleRow.modelData.matchState==="verified"?win.accent:"#d5b989"; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                                                Caption { visible:compatibleRow.modelData.ownership==="visible"; text:"В списке Steam"; Layout.fillWidth:true }
+                                            }
+                                            LinkButton {
+                                                objectName:"bridgeDetailLibrary_"+compatibleRow.index
+                                                text:compatibleRow.modelData.matchState==="not_installed" && !!compatibleRow.modelData.installUri?"Установить через Steam":"Подробнее"
+                                                onClicked:compatibleRow.modelData.matchState==="not_installed" && !!compatibleRow.modelData.installUri ? bridgePage.installThroughSteam(compatibleRow.modelData) : bridgePage.openCatalog(compatibleRow.modelData)
+                                            }
                                         }
-                                        MouseArea { id: cardBridgeMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.openGame(bridgeCard.modelData) }
+                                        Rectangle { visible:compatibleRow.index<bridgePage.matches.length-1; x:9; width:parent.width-18; height:1; color:"#2c3d48"; anchors.bottom:parent.bottom }
+                                    }
+                                }
+                                Item {
+                                    visible:bridgePage.matches.length===0
+                                    width:parent.width; height:92
+                                    Column {
+                                        anchors.centerIn:parent; spacing:7; width:Math.min(parent.width-24,450)
+                                        LabelText { text:services.bridgeState==="busy"?"Проверяем игры...":services.bridgeState==="complete"?"Совпадений пока нет":"Нет результатов"; width:parent.width; horizontalAlignment:Text.AlignHCenter; font.pixelSize:17; font.weight:Font.DemiBold }
+                                        Caption { text:services.bridgeState==="complete"?"Установленные игры не совпали с каталогом.":"Запустите поиск установленных Steam и GOG игр."; width:parent.width; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.WordWrap; elide:Text.ElideNone }
                                     }
                                 }
                             }
@@ -2182,34 +2686,164 @@ ApplicationWindow {
         title: "Выберите SD-карту или папку Ports"
         onAccepted: services.scanSD(selectedFolder)
     }
-    Dialog {
-        id: wifiDialog
-        title: "Подключение к muOS (SFTP)"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: 430
-        modal: true
-        standardButtons: Dialog.Cancel
-        background: Panel { color: "#202a36" }
-        contentItem: ColumnLayout {
-            spacing: 10
-            Caption { text: "Введите адрес консоли в локальной сети. Link пока только читает список портов."; wrapMode: Text.WordWrap; Layout.fillWidth: true; elide: Text.ElideNone }
-            TextField { id: wifiHost; placeholderText: "IP / hostname"; Layout.fillWidth: true; selectByMouse: true }
-            SpinBox { id: wifiPort; from: 1; to: 65535; value: 2022; editable: true; Layout.fillWidth: true }
-            TextField { id: wifiPassword; placeholderText: "Пароль SFTP (muos)"; echoMode: TextInput.Password; Layout.fillWidth: true }
-            ComboBox { id: wifiStorage; model: ["Primary Storage", "Secondary Storage", "External Storage"]; Layout.fillWidth: true }
-            LinkButton {
-                text: "Прочитать библиотеку"; primary: true
-                enabled: wifiHost.text.trim().length>0 && wifiPassword.text.length>0
-                Layout.fillWidth: true
-                onClicked: {
-                    services.scanWiFi(wifiHost.text, wifiPort.value, wifiPassword.text, wifiStorage.currentText)
-                    wifiPassword.clear()
-                    wifiDialog.close()
+    LinkDialog {
+        id:steamOwnedDialog
+        objectName:"steamOwnedDialog"
+        width:Math.min(540,win.width-40)
+        property bool consent:false
+        property bool apiMode:false
+        onOpened:{consent=false; apiMode=false; steamId.text=services.localSteamId()}
+        onClosed:{steamApiKey.clear();steamId.clear();consent=false}
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Библиотека Steam"; font.pixelSize:21; font.weight:Font.Bold; Layout.fillWidth:true }
+            Caption { text:"В Steam откройте «Редактировать профиль → Приватность». Профиль и игровые данные должны быть общедоступны. Link прочитает только список игр, доступный Steam Community, без входа и пароля."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            Caption { text:steamOwnedDialog.apiMode?"SteamID (17 цифр)":"SteamID или ссылка на публичный профиль" }
+            LinkField { id:steamId; objectName:"steamId"; placeholderText:steamOwnedDialog.apiMode?"7656119...":"https://steamcommunity.com/id/…"; Layout.fillWidth:true }
+            Caption { text:"Это видимый список, а не доказательство покупки. Steam может потребовать вход даже для открытого профиля."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            LinkButton { objectName:"steamApiMode"; text:steamOwnedDialog.apiMode?"Вернуться к публичному профилю":"Дополнительный способ · Steam Web API"; Layout.fillWidth:true
+                onClicked:{steamOwnedDialog.apiMode=!steamOwnedDialog.apiMode; steamOwnedDialog.consent=false; steamApiKey.clear()} }
+            Caption { visible:steamOwnedDialog.apiMode; text:"Ваш собственный ключ Steam Web API"; Layout.fillWidth:true }
+            LinkField { id:steamApiKey; objectName:"steamApiKey"; visible:steamOwnedDialog.apiMode; placeholderText:"Ключ API"; echoMode:TextInput.Password; Layout.fillWidth:true; validator:RegularExpressionValidator { regularExpression:/^[A-Fa-f0-9]{32}$/ } }
+            Caption { visible:steamOwnedDialog.apiMode; text:"Ключ не сохраняется. Link использует его только для одного запроса к официальному Steam API."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            RowLayout {
+                Layout.fillWidth:true; spacing:9
+                LinkButton { objectName:"steamConsent"; implicitWidth:34; text:steamOwnedDialog.consent?"✓":""; selected:steamOwnedDialog.consent; onClicked:steamOwnedDialog.consent=!steamOwnedDialog.consent }
+                Text { text:steamOwnedDialog.apiMode?"Разрешаю запросить список игр через Steam Web API":"Разрешаю прочитать открытый список игр указанного профиля"; Layout.fillWidth:true; color:win.ink; wrapMode:Text.WordWrap; font.pixelSize:13 }
+            }
+            Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
+            RowLayout {
+                Layout.fillWidth:true; Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:steamOwnedDialog.close() }
+                LinkButton { objectName:"steamImportConfirm"; text:"Импортировать"; primary:true
+                    enabled:steamOwnedDialog.consent && (steamOwnedDialog.apiMode?(/^[0-9]{17}$/.test(steamId.text.trim()) && steamApiKey.acceptableInput):services.validPublicSteamProfile(steamId.text))
+                    onClicked:{if(steamOwnedDialog.apiMode)services.scanOwnedBridge(steamId.text,steamApiKey.text,true);else services.scanPublicBridge(steamId.text,true);steamOwnedDialog.close()} }
+            }
+        }
+    }
+    LinkDialog {
+        id:wifiRefreshDialog
+        objectName:"wifiRefreshDialog"
+        width:Math.min(430,win.width-40)
+        onClosed:wifiRefreshPassword.clear()
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Обновить библиотеку по Wi-Fi"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            Caption { text:services.deviceLabel; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            LinkField { id:wifiRefreshPassword; objectName:"wifiRefreshPassword"; placeholderText:"Пароль SFTP"; echoMode:TextInput.Password; Layout.fillWidth:true }
+            Caption { text:"Пароль не сохраняется после предыдущего подключения."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            RowLayout {
+                Layout.fillWidth:true; Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:wifiRefreshDialog.close() }
+                LinkButton { objectName:"confirmWifiRefresh"; text:"Обновить"; primary:true; enabled:wifiRefreshPassword.text.length>0; onClicked:{services.refreshNetwork(wifiRefreshPassword.text);wifiRefreshDialog.close()} }
+            }
+        }
+    }
+    LinkDialog {
+        id:connectDialog
+        objectName:"connectDialog"
+        width:Math.min(520,win.width-40)
+        property string method:"usb"
+        property string firmware:"knulli"
+        property string storage:"Primary Storage"
+        onOpened:{if(services.deviceTarget.networkHost && !wifiHost.text.trim())wifiHost.text=services.deviceTarget.networkHost;if(services.deviceTarget.firmware==="knulli" && firmware!=="knulli"){firmware="knulli";wifiPort.text="22"}}
+        onClosed:wifiPassword.clear()
+        contentItem:ColumnLayout {
+            spacing:13
+            RowLayout {
+                Layout.fillWidth:true; spacing:12
+                Rectangle {
+                    Layout.preferredWidth:44; Layout.preferredHeight:44; radius:10; color:"#29443f"
+                    Image { anchors.centerIn:parent; source:"icons/gamepad-2-active.svg"; width:25; height:25; sourceSize.width:100; sourceSize.height:100 }
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:4
+                    LabelText { text:"Подключение устройства"; font.pixelSize:21; font.weight:Font.Bold; Layout.fillWidth:true }
+                    Caption { text:"Выберите способ подключения консоли"; Layout.fillWidth:true }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth:true; spacing:6
+                Repeater {
+                    model:[{key:"usb",title:"USB-кабель"},{key:"wifi",title:"Wi-Fi"},{key:"sd",title:"SD-карта"}]
+                    LinkButton {
+                        required property var modelData
+                        objectName:"connectMethod_"+modelData.key
+                        Layout.fillWidth:true; text:modelData.title
+                        selected:connectDialog.method===modelData.key
+                        onClicked:connectDialog.method=modelData.key
+                    }
+                }
+            }
+            Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
+            ColumnLayout {
+                visible:connectDialog.method==="usb"; Layout.fillWidth:true; spacing:10
+                LabelText { text:"Подключение по кабелю"; font.pixelSize:17; font.weight:Font.DemiBold; Layout.fillWidth:true }
+                Caption { text:"Включите режим ADB в настройках консоли и подключите USB-кабель с передачей данных. Link сам определит устройство."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                Caption { text:"USB: доступно чтение библиотеки и проверка окружения."; color:"#d5b989"; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            }
+            ColumnLayout {
+                visible:connectDialog.method==="wifi"; Layout.fillWidth:true; spacing:10
+                Caption { text:"Прошивка"; Layout.fillWidth:true }
+                RowLayout {
+                    Layout.fillWidth:true; spacing:6
+                    LinkButton { text:"KNULLI"; Layout.fillWidth:true; selected:connectDialog.firmware==="knulli"; onClicked:{connectDialog.firmware="knulli";wifiPort.text="22";wifiPassword.clear()} }
+                    LinkButton { text:"muOS"; Layout.fillWidth:true; selected:connectDialog.firmware==="muos"; onClicked:{connectDialog.firmware="muos";wifiPort.text="2022";wifiPassword.clear()} }
+                }
+                RowLayout {
+                    Layout.fillWidth:true; spacing:9
+                    ColumnLayout {
+                        Layout.fillWidth:true; Layout.minimumWidth:0; spacing:5
+                        Caption { text:"Адрес консоли" }
+                        LinkField { id:wifiHost; objectName:"wifiHost"; placeholderText:"192.168.1.100"; Layout.fillWidth:true }
+                    }
+                    ColumnLayout {
+                        Layout.preferredWidth:92; Layout.minimumWidth:90; Layout.maximumWidth:100; spacing:5
+                        Caption { text:"Порт" }
+                        LinkField { id:wifiPort; objectName:"wifiPort"; text:"22"; Layout.fillWidth:true; inputMethodHints:Qt.ImhDigitsOnly; validator:IntValidator { bottom:1; top:65535 } }
+                    }
+                }
+                Caption { text:connectDialog.firmware==="knulli"?"Пользователь: root":"Пользователь: muos" }
+                LinkField { id:wifiPassword; objectName:"wifiPassword"; placeholderText:"Пароль SFTP"; echoMode:TextInput.Password; Layout.fillWidth:true }
+                ColumnLayout {
+                    visible:connectDialog.firmware==="muos"; Layout.fillWidth:true; spacing:5
+                    Caption { text:"Хранилище" }
+                    RowLayout {
+                        Layout.fillWidth:true; spacing:5
+                        Repeater {
+                            model:[{key:"Primary Storage",title:"SD1"},{key:"Secondary Storage",title:"SD2"},{key:"External Storage",title:"USB"}]
+                            LinkButton { required property var modelData; text:modelData.title; Layout.fillWidth:true; selected:connectDialog.storage===modelData.key; onClicked:connectDialog.storage=modelData.key }
+                        }
+                    }
+                }
+                Caption { text:"Подключите ПК и консоль к одной сети. При первом подключении подтвердите ключ устройства."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            }
+            ColumnLayout {
+                visible:connectDialog.method==="sd"; Layout.fillWidth:true; spacing:10
+                LabelText { text:"Карта памяти"; font.pixelSize:17; font.weight:Font.DemiBold; Layout.fillWidth:true }
+                Caption { text:"Выключите консоль, извлеките карту и подключите её к компьютеру через картридер. Выберите диск с папкой ROMS или Ports."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            }
+            Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
+            RowLayout {
+                Layout.fillWidth:true; spacing:8
+                Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:connectDialog.close() }
+                LinkButton {
+                    objectName:"scanUSB"
+                    text:connectDialog.method==="sd"?"Выбрать папку":"Подключить"
+                    primary:true
+                    enabled:connectDialog.method!=="wifi" || (wifiHost.text.trim().length>0 && wifiPort.acceptableInput && wifiPassword.text.length>0)
+                    onClicked:{
+                        if(connectDialog.method==="usb") { connectDialog.close(); services.scanUSB() }
+                        else if(connectDialog.method==="sd") { connectDialog.close(); sdDialog.open() }
+                        else {
+                            services.scanNetwork(wifiHost.text.trim(),Number(wifiPort.text),wifiPassword.text,connectDialog.firmware,connectDialog.firmware==="knulli"?"userdata":connectDialog.storage)
+                            connectDialog.close()
+                        }
+                    }
                 }
             }
         }
-        onRejected: wifiPassword.clear()
     }
     function biosLabel(state) {
         if(state==="files_present") return "Файлы найдены, содержимое не проверено"
@@ -2233,7 +2867,14 @@ ApplicationWindow {
     Dialog {
         id:romSetupDialog
         objectName:"romSetupDialog"
-        parent:Overlay.overlay; anchors.centerIn:parent; width:560; modal:true
+        property bool autoInstallRequested:false
+        property bool expandedDetails:false
+        property bool closeAfterCancel:false
+        property bool multiStage:false
+        readonly property bool environmentStage:multiStage && (!romWorkflow.usbEnvironmentReady || romWorkflow.mode==="prepare_folder" || romWorkflow.mode==="inspect")
+        readonly property bool sameUSB:services.deviceState==="scanned" && services.deviceTarget.kind==="adb" && services.deviceTarget.serial===romWorkflow.target.serial
+        onClosed:{autoInstallRequested=false; expandedDetails=false; closeAfterCancel=false; multiStage=false}
+        parent:Overlay.overlay; anchors.centerIn:parent; width:Math.min(560,win.width-40); modal:true
         padding:20; standardButtons:Dialog.NoButton
         closePolicy:romWorkflow.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         header:Item { implicitHeight:0; visible:false }
@@ -2251,8 +2892,36 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     Layout.fillWidth:true; spacing:4
-                    LabelText { text:"Окружение ROM"; font.pixelSize:21; font.weight:Font.Bold; Layout.fillWidth:true }
+                    LabelText { objectName:"romStageTitle"; text:romSetupDialog.environmentStage?"Установка окружения":"Установка ROM"; font.pixelSize:21; font.weight:Font.Bold; Layout.fillWidth:true }
                     Caption { text:romWorkflow.gameTitle; Layout.fillWidth:true }
+                }
+                LinkButton {
+                    objectName:"romCloseDialog"; text:""; Accessible.name:romWorkflow.busy?"Отменить":"Закрыть"
+                    Layout.alignment:Qt.AlignTop; Layout.preferredWidth:32; Layout.preferredHeight:32
+                    leftPadding:7; rightPadding:7; topPadding:7; bottomPadding:7; scale:1; hoverEnabled:true
+                    contentItem:Image { source:"icons/queue-remove.svg"; fillMode:Image.PreserveAspectFit; sourceSize.width:72; sourceSize.height:72 }
+                    background:Rectangle { radius:7; color:parent.hovered?"#2d3b49":"transparent" }
+                    onClicked:{romSetupDialog.autoInstallRequested=false; if(romWorkflow.busy){romSetupDialog.closeAfterCancel=true;romWorkflow.cancel()}else romSetupDialog.close()}
+                    SmoothTip { visible:parent.hovered; text:romWorkflow.busy?"Отменить":"Закрыть" }
+                }
+            }
+            RowLayout {
+                objectName:"romStageIndicator"; visible:romSetupDialog.multiStage
+                Layout.fillWidth:true; spacing:8
+                Repeater {
+                    model:["1. Окружение","2. ROM"]
+                    delegate:Rectangle {
+                        required property int index
+                        required property string modelData
+                        Layout.fillWidth:true; Layout.preferredHeight:34; radius:8
+                        color:(index===0 && romSetupDialog.environmentStage)||(index===1 && !romSetupDialog.environmentStage)?"#29443f":"#202d39"
+                        border.color:index===0 && !romSetupDialog.environmentStage?"#4c8276":color
+                        Text {
+                            anchors.centerIn:parent; text:parent.index===0 && !romSetupDialog.environmentStage?"✓ Окружение":parent.modelData
+                            font.pixelSize:12; font.weight:Font.DemiBold
+                            color:parent.index===0 || !romSetupDialog.environmentStage?win.accent:win.muted
+                        }
+                    }
                 }
             }
             Panel {
@@ -2261,56 +2930,75 @@ ApplicationWindow {
                 color:"#202d39"; radius:10
                 Column {
                     id:romSpecBody; x:12; y:12; width:parent.width-24; spacing:8
-                    LabelText { text:romWorkflow.spec.name || ""; font.pixelSize:17; font.weight:Font.Bold; width:parent.width }
-                    Caption {
-                        visible:!!romWorkflow.environment.firmware
-                        text:"Прошивка: "+(romWorkflow.environment.firmware==="muos_alias" ? "muOS · SFTP-раздел" : romWorkflow.environment.firmware==="muos_layout" ? "muOS · структура SD" : "не подтверждена")
-                        width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone
+                    RowLayout {
+                        width:parent.width; spacing:8
+                        LabelText { text:romWorkflow.spec.name || ""; font.pixelSize:17; font.weight:Font.Bold; Layout.fillWidth:true }
+                        LinkButton { objectName:"romDetailsToggle"; text:romSetupDialog.expandedDetails?"Скрыть":"Подробнее"; implicitHeight:28; font.pixelSize:11; onClicked:romSetupDialog.expandedDetails=!romSetupDialog.expandedDetails }
                     }
-                    Caption { text:"Эмулятор / ядро"; color:win.accent }
-                    Text { text:romWorkflow.spec.emulator_hint || ""; color:win.ink; width:parent.width; font.pixelSize:14; wrapMode:Text.WordWrap; textFormat:Text.PlainText }
-                    Caption { text:(romWorkflow.spec.core || "")+(romWorkflow.environment.core_state ? " · "+win.coreLabel(romWorkflow.environment.core_state) : " · проверка на устройстве"); width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
-                    Caption { text:"ROM-папка"; color:win.accent }
-                    Text { text:romWorkflow.environment.rom_directory || ("roms/"+((romWorkflow.spec.folder_candidates || [])[0] || "—")); width:parent.width; color:win.ink; font.pixelSize:13; wrapMode:Text.WrapAnywhere; textFormat:Text.PlainText }
                     Caption {
-                        visible:!!romWorkflow.environment.emulator_state
-                        text:"RetroArch: "+win.coreLabel(romWorkflow.environment.emulator_state || "unknown")
+                        objectName:"romEnvironmentSummary"
+                        text:!romWorkflow.target.kind?"Подключите консоль или SD-карту":romWorkflow.busy && !romWorkflow.destination && romWorkflow.mode!=="transfer"?"Проверяем окружение…":romWorkflow.target.kind==="adb"?(romWorkflow.usbEnvironmentReady?"Окружение готово · "+(romWorkflow.environment.core_name || romWorkflow.spec.core):romWorkflow.canPrepareRomFolder?"Нужно создать ROM-папку":romWorkflow.environment.core_state!=="present"?"Ядро не найдено":romWorkflow.environment.emulator_state!=="present"?"RetroArch не найден":"Каталог ROM не подтверждён"):romWorkflow.target.kind==="knulli_wifi"?"Установка доступна через USB":romWorkflow.environment.core_state==="present"?"Ядро найдено":"Требуется проверка окружения"
+                        color:romWorkflow.usbEnvironmentReady?win.accent:romWorkflow.canPrepareRomFolder?"#d5b989":win.muted
                         width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone
                     }
                     Caption {
-                        text:"BIOS: "+((romWorkflow.spec.bios_names || []).length ? romWorkflow.spec.bios_names.join(", ")+" · "+win.biosLabel(romWorkflow.environment.bios_state || "unknown") : "отдельные файлы в профиле не указаны")
-                        width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone
+                        objectName:"romMissingEnvironmentNotice"
+                        visible:romSetupDialog.environmentStage && !romWorkflow.busy && !romWorkflow.usbEnvironmentReady && !romWorkflow.canPrepareRomFolder
+                        text:!romWorkflow.environment.firmware?"Не удалось подтвердить окружение. Проверьте подключение и повторите проверку.":romWorkflow.environment.folderPreparationState==="alternate_core_available"?"В прошивке есть другое зарегистрированное ядро. Автоматический выбор не подтверждён.":romWorkflow.environment.core_state!=="present" || romWorkflow.environment.emulator_state!=="present"?"В этой версии KNULLI ядра и RetroArch входят в прошивку. Установка отдельного ядра через Link недоступна.":"Безопасное создание каталога не подтверждено для этой конфигурации."
+                        color:"#d5b989"; width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone
                     }
-                    Caption { visible:romWorkflow.spec.id==="gba"; text:"mGBA может запускать GBA без отдельного BIOS."; width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
-                    LinkButton {
-                        visible: (romWorkflow.environment.firmware==="muos_alias" || romWorkflow.environment.firmware==="muos_layout") && romWorkflow.environment.core_state!=="present"
-                        text:"Как установить ядро в muOS"; implicitHeight:30; font.pixelSize:11
-                        onClicked:Qt.openUrlExternally("https://muos.dev/systems/cores")
+                    Caption {
+                        visible:["sd","wifi"].includes(romWorkflow.target.kind) && !romWorkflow.busy && !!romWorkflow.environment.firmware && (romWorkflow.environment.core_state!=="present" || romWorkflow.environment.emulator_state!=="present")
+                        text:"Окружение не удалось подтвердить. Перенос ROM не гарантирует запуск; автоматическая установка ядра для этой прошивки пока не проверена."
+                        color:"#d5b989"; width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone
+                    }
+                    Column {
+                        visible:romSetupDialog.expandedDetails; width:parent.width; spacing:6
+                        Caption { text:"Эмулятор / ядро: "+(romWorkflow.environment.core_name || romWorkflow.spec.emulator_hint || "—"); width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                        Caption { text:"Каталог ROM: "+(romWorkflow.environment.rom_directory || "Не проверен"); width:parent.width; wrapMode:Text.WrapAtWordBoundaryOrAnywhere; elide:Text.ElideNone }
+                        Caption { text:"RetroArch: "+win.coreLabel(romWorkflow.environment.emulator_state || "unknown"); width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                        Caption { text:"BIOS: "+win.biosLabel(romWorkflow.environment.bios_state || "unknown"); width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                        Caption { visible:romWorkflow.spec.id==="gba"; text:"mGBA может запускать GBA без отдельного BIOS."; width:parent.width; wrapMode:Text.WordWrap; elide:Text.ElideNone }
                     }
                 }
             }
             Text {
                 visible:!romWorkflow.spec.id; Layout.fillWidth:true; color:"#d5b989"; wrapMode:Text.WordWrap; font.pixelSize:14
-                text:"Для этой платформы ещё нет проверенного профиля переноса Link. Нельзя автоматически установить несовместимое ядро или образ на RG40XX H."
+                text:"Для этой платформы ещё нет проверенного профиля установки."
             }
-            Caption { visible:!!romWorkflow.spec.id; text:romWorkflow.target.kind ? "Устройство: "+services.deviceLabel : "Сначала подключите консоль или выберите SD-карту в «Устройства»."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
-            RowLayout {
-                visible:!!romWorkflow.spec.id
-                Layout.fillWidth:true; spacing:8
-                LinkButton { objectName:"romSelectFile"; text:"Выбрать ROM с ПК"; enabled:!romWorkflow.busy; onClicked:romFileDialog.open() }
-                ColumnLayout {
-                    Layout.fillWidth:true; Layout.minimumWidth:0; spacing:3
-                    LabelText { text:romWorkflow.filename || "Файл не выбран"; Layout.fillWidth:true; font.pixelSize:13 }
-                    Caption { text:romWorkflow.fileSize; visible:!!romWorkflow.filename }
+            ColumnLayout {
+                visible:!!romWorkflow.spec.id && !romSetupDialog.environmentStage; Layout.fillWidth:true; spacing:8
+                Caption { text:"Автозагрузка недоступна. Добавьте свой ROM."; color:"#d5b989"; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+                RowLayout {
+                    Layout.fillWidth:true; spacing:8
+                    LabelText { objectName:"romSelectedFileLabel"; text:romWorkflow.filename || "Файл ROM не выбран"; color:romWorkflow.filename?win.ink:win.muted; Layout.fillWidth:true; font.pixelSize:13 }
+                    LinkButton {
+                        objectName:"romSelectFile"; text:"Выбрать ROM"; enabled:!romWorkflow.busy
+                        onClicked:{romSetupDialog.autoInstallRequested=false;if(romWorkflow.collectionFolder)romFileDialog.currentFolder=romWorkflow.collectionFolderUrl;romFileDialog.open()}
+                    }
+                }
+                Caption {
+                    visible:!!romWorkflow.collectionFolder && ["searching","not-found","ambiguous","invalid","error"].includes(romWorkflow.collectionState)
+                    text:romWorkflow.collectionState==="searching"?"Ищем ROM в последней папке…":romWorkflow.collectionState==="ambiguous"?"Несколько совпадений — выберите файл.":romWorkflow.collectionState==="not-found"?"В последней папке ROM не найден.":"Выберите ROM вручную."
+                    color:win.muted; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone
                 }
             }
-            Text { visible:!!romWorkflow.spec.id; text:"Link переносит выбранный вами законно полученный ROM в папку системы и проверяет копию. Ядра и BIOS не скачиваются вслепую: если окружение не подтверждено, будет показано, что ещё нужно проверить."; color:win.muted; Layout.fillWidth:true; wrapMode:Text.WordWrap; font.pixelSize:12 }
-            Text { visible:!!romWorkflow.message; text:romWorkflow.message+(romWorkflow.destination ? " · "+romWorkflow.destination : ""); color:romWorkflow.destination?win.accent:win.muted; Layout.fillWidth:true; wrapMode:Text.WrapAnywhere; textFormat:Text.PlainText; font.pixelSize:13 }
+            ColumnLayout {
+                visible:romSetupDialog.environmentStage; Layout.fillWidth:true; spacing:8
+                Text {
+                    objectName:"romEnvironmentStagePlan"
+                    text:romWorkflow.canPrepareRomFolder?"Link создаст зарегистрированную ROM-папку. После проверки окружения начнётся этап установки ROM.":"Установка ROM продолжится только после успешной проверки окружения."
+                    color:win.ink; Layout.fillWidth:true; wrapMode:Text.WordWrap; font.pixelSize:13
+                }
+                LinkField { visible:romWorkflow.canPrepareRomFolder; text:romWorkflow.environment.rom_directory || ""; readOnly:true; selectByMouse:true; Layout.fillWidth:true; font.pixelSize:12 }
+                ScanTrack { visible:romWorkflow.busy; Layout.fillWidth:true; active:romWorkflow.busy }
+            }
+            Text { visible:!!romWorkflow.message && romWorkflow.message!=="Проверка доступного окружения завершена"; text:romWorkflow.message; color:romWorkflow.destination?win.accent:win.muted; Layout.fillWidth:true; wrapMode:Text.WrapAtWordBoundaryOrAnywhere; textFormat:Text.PlainText; font.pixelSize:13 }
+            LinkField { visible:!!romWorkflow.destination; text:romWorkflow.destination; readOnly:true; selectByMouse:true; Layout.fillWidth:true; implicitHeight:30; font.pixelSize:11; padding:6 }
             TransferTrack { visible:romWorkflow.mode==="transfer" || !!romWorkflow.destination; Layout.fillWidth:true; percent:romWorkflow.percent }
             Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
             RowLayout {
                 Layout.fillWidth:true; spacing:8
-                LinkButton { text:romWorkflow.busy?"Отменить":"Закрыть"; onClicked:romWorkflow.busy?romWorkflow.cancel():romSetupDialog.close() }
                 Item { Layout.fillWidth:true }
                 LinkButton {
                     text:"Устройства"; visible:!!romWorkflow.spec.id && !romWorkflow.target.kind
@@ -2323,11 +3011,23 @@ ApplicationWindow {
                     onClicked:{romPasswordDialog.inspectOnly=true;romPasswordDialog.open()}
                 }
                 LinkButton {
-                    objectName:"romInstallButton"; text:"Установить на консоль"; primary:enabled
-                    visible:!!romWorkflow.spec.id
-                    enabled:!!romWorkflow.filename && !!romWorkflow.target.kind && !romWorkflow.busy && !packages.installing && !romWorkflow.destination
+                    objectName:"romPrepareFolderButton"; visible:romSetupDialog.environmentStage && romWorkflow.canPrepareRomFolder
+                    text:"Установить окружение"; primary:true
+                    enabled:!romWorkflow.busy && !packages.installing && romSetupDialog.sameUSB
+                    onClicked:romWorkflow.prepareFolderUSB(romWorkflow.target.serial)
+                }
+                LinkButton {
+                    objectName:"romRetryEnvironment"; visible:romSetupDialog.environmentStage && !romWorkflow.canPrepareRomFolder
+                    text:"Проверить снова"; primary:true; enabled:!romWorkflow.busy && !packages.installing && romSetupDialog.sameUSB
+                    onClicked:romWorkflow.recheckUSB(romWorkflow.target.serial)
+                }
+                LinkButton {
+                    objectName:"romInstallButton"; text:["sd","wifi"].includes(romWorkflow.target.kind)?"Перенести ROM":"Установить на консоль"; primary:enabled
+                    visible:!!romWorkflow.spec.id && !romSetupDialog.environmentStage
+                    enabled:!!romWorkflow.filename && (["sd","wifi"].includes(romWorkflow.target.kind) || romWorkflow.usbEnvironmentReady) && !romWorkflow.busy && !packages.installing && !romWorkflow.destination
                     onClicked:{
                         if(romWorkflow.target.kind==="sd")romWorkflow.transferSD()
+                        else if(romWorkflow.target.kind==="adb")romWorkflow.transferUSB()
                         else { romPasswordDialog.inspectOnly=false;romPasswordDialog.open() }
                     }
                 }
@@ -2346,7 +3046,7 @@ ApplicationWindow {
             spacing:12
             LabelText { text:romPasswordDialog.inspectOnly?"Проверка по SFTP":"Передача ROM по SFTP"; font.pixelSize:19; font.weight:Font.Bold; Layout.fillWidth:true }
             Caption { text:services.deviceLabel; Layout.fillWidth:true }
-            TextField { id:romPassword; placeholderText:"Пароль SFTP (muos)"; echoMode:TextInput.Password; Layout.fillWidth:true }
+            LinkField { id:romPassword; placeholderText:"Пароль SFTP (muos)"; echoMode:TextInput.Password; Layout.fillWidth:true }
             RowLayout {
                 Layout.fillWidth:true
                 Item { Layout.fillWidth:true }
@@ -2358,6 +3058,19 @@ ApplicationWindow {
     }
     Connections {
         target:romWorkflow
+        function onChanged() {
+            if(romSetupDialog.visible && romWorkflow.target.kind==="adb" && !romWorkflow.busy && !romWorkflow.usbEnvironmentReady && !romWorkflow.destination)
+                romSetupDialog.multiStage=true
+            if(romSetupDialog.visible && romSetupDialog.autoInstallRequested && !romWorkflow.busy &&
+               romWorkflow.collectionState==="found" && romWorkflow.sourceReady && romWorkflow.usbEnvironmentReady &&
+               services.deviceState==="scanned" && services.deviceTarget.serial===romWorkflow.target.serial &&
+               !packages.installing && !romWorkflow.destination) {
+                romSetupDialog.autoInstallRequested=false
+                Qt.callLater(function(){if(romSetupDialog.visible && services.deviceState==="scanned" && services.deviceTarget.serial===romWorkflow.target.serial && !packages.installing)romWorkflow.transferUSB()})
+            }
+            if(romWorkflow.destination && !romWorkflow.busy && services.deviceState==="scanned" && services.deviceTarget.kind==="adb") services.refreshDevice()
+            if(romSetupDialog.visible && romSetupDialog.closeAfterCancel && !romWorkflow.busy)romSetupDialog.close()
+        }
         function onFingerprintRequested(addr,fp) {
             fingerprintDialog.romRequest=true
             fingerprintDialog.installRequest=false
@@ -2455,53 +3168,205 @@ ApplicationWindow {
         }
         onAccepted:packages.removeCached(ids)
     }
-    Dialog {
-        id: installConfirm
+    LinkDialog {
+        id:hubRemoveDialog
+        objectName:"hubRemoveDialog"; width:Math.min(490,win.width-40)
+        contentItem:ColumnLayout {
+            spacing:13
+            RowLayout {
+                Layout.fillWidth:true; spacing:12
+                Rectangle { Layout.preferredWidth:42; Layout.preferredHeight:42; radius:10; color:"#45323b"; Image { anchors.centerIn:parent; source:"icons/trash.svg"; width:22; height:22; sourceSize.width:88; sourceSize.height:88 } }
+                LabelText { text:"Удалить AnberHub?"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            }
+            Text { text:"Link проверит принадлежащие AnberHub файлы и уберёт их из Ports, сохранив резервную копию. Игры, прошивка и пользовательские данные не удаляются."; color:win.ink; wrapMode:Text.WordWrap; Layout.fillWidth:true; font.pixelSize:14 }
+            Caption { objectName:"hubRemovalStatus"; text:packages.hubRemovalState==="checking"?"Проверяем состав установки...":packages.hubRemovalState==="eligible"?"Файлы релиза проверены. Можно удалить.":packages.hubRemovalState==="blocked"?"Удаление недоступно: "+packages.hubRemovalReason:"Ожидание проверки."; color:packages.hubRemovalState==="eligible"?win.accent:"#d5b989"; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
+            RowLayout {
+                Layout.fillWidth:true; Item { Layout.fillWidth:true }
+                LinkButton { objectName:"cancelHubRemove"; text:"Отмена"; onClicked:hubRemoveDialog.reject() }
+                Button {
+                    id:hubRemoveConfirm
+                    objectName:"confirmHubRemove"
+                    text:"Удалить"; enabled:packages.hubRemovalState==="eligible"
+                    implicitHeight:38; leftPadding:14; rightPadding:14; font.pixelSize:13; font.weight:Font.DemiBold
+                    contentItem:Text { text:hubRemoveConfirm.text; font:hubRemoveConfirm.font; color:hubRemoveConfirm.enabled?"#fff0f2":win.muted; horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter }
+                    background:Rectangle { radius:9; color:!hubRemoveConfirm.enabled?"#232a34":hubRemoveConfirm.hovered?"#ab5666":"#854954"; Behavior on color { ColorAnimation { duration:140 } } }
+                    onClicked:hubRemoveDialog.accept()
+                }
+            }
+        }
+        onAccepted:if(win.usbStageSupported && services.deviceTarget.hubPresent)packages.removeHubUSB(services.deviceTarget.serial)
+    }
+    LinkDialog {
+        id:updateConfirm; objectName:"verifiedUpdateConfirm"; width:Math.min(520,win.width-40)
+        property var records:[]
+        property string serial:""
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Обновить выбранные порты?"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            Caption { text:"Подтверждённых обновлений: "+updateConfirm.records.length; Layout.fillWidth:true }
+            Text { text:"Link последовательно проверит оба официальных ZIP и полное содержимое старого порта. Изменённые файлы или сохранения остановят замену. Старая версия будет сохранена в резервной папке."; color:win.ink; Layout.fillWidth:true; wrapMode:Text.WordWrap; font.pixelSize:14 }
+            RowLayout {
+                Layout.fillWidth:true
+                Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:updateConfirm.reject() }
+                LinkButton { objectName:"confirmVerifiedUpdate"; text:"Обновить"; primary:true; enabled:win.usbStageSupported && services.deviceTarget.serial===updateConfirm.serial && updateConfirm.records.length>0; onClicked:updateConfirm.accept() }
+            }
+        }
+        onAccepted:if(win.usbStageSupported && services.deviceTarget.serial===serial)packages.applyUpdatesUSB(serial,records)
+    }
+    LinkDialog {
+        id:batchDeleteDialog; objectName:"batchDeleteDialog"; width:Math.min(560,win.width-40)
+        property string serial:""
+        readonly property var eligibleIds:(packages.batchRemoval.items || []).filter(x=>x.eligible).map(x=>x.id)
+        onRejected:packages.cancelBatchCheck()
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Удалить выбранные игры?"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            Caption { text:packages.batchRemoval.state==="checking"?"Проверяем выбранные игры…":"Будут перемещены в резервные папки: "+batchDeleteDialog.eligibleIds.length+". Недоступные записи останутся на консоли."; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            ScanTrack { visible:packages.batchRemoval.state==="checking"; Layout.fillWidth:true; active:visible; completed:packages.batchRemoval.done || 0; total:packages.batchRemoval.total || 0 }
+            ListView {
+                objectName:"batchPlanList"; Layout.fillWidth:true; Layout.preferredHeight:Math.min(220,((packages.batchRemoval.items || []).length)*52)
+                visible:count>0; model:packages.batchRemoval.items || []; clip:true; spacing:3
+                ScrollBar.vertical:ScrollBar {}
+                delegate:Rectangle {
+                    required property var modelData
+                    width:ListView.view.width-6; height:48; radius:6; color:"#202d39"
+                    Column {
+                        anchors.fill:parent; anchors.margins:8; spacing:3
+                        LabelText { text:modelData.title; width:parent.width; font.pixelSize:13 }
+                        Caption { text:modelData.eligible?"Проверено · в очередь удаления":modelData.reason || "Недоступно"; width:parent.width; color:modelData.eligible?win.accent:"#d5b989" }
+                    }
+                }
+            }
+            Text { visible:!!packages.batchRemoval.reason; text:packages.batchRemoval.reason || ""; color:"#d5b989"; Layout.fillWidth:true; wrapMode:Text.WordWrap }
+            RowLayout {
+                Layout.fillWidth:true
+                Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:batchDeleteDialog.reject() }
+                Button {
+                    objectName:"confirmBatchDelete"; text:"Удалить ("+batchDeleteDialog.eligibleIds.length+")"
+                    enabled:packages.batchRemoval.state==="ready" && batchDeleteDialog.eligibleIds.length>0 && win.usbStageSupported && services.deviceTarget.serial===batchDeleteDialog.serial
+                    implicitHeight:38; leftPadding:14; rightPadding:14; font.pixelSize:13; font.weight:Font.DemiBold
+                    contentItem:Text { text:parent.text; font:parent.font; color:parent.enabled?"#fff0f2":win.muted; horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter }
+                    background:Rectangle { radius:9; color:parent.enabled?"#854954":"#232a34" }
+                    onClicked:batchDeleteDialog.accept()
+                }
+            }
+        }
+        onAccepted:if(win.usbStageSupported && services.deviceTarget.serial===serial)packages.removeBatchUSB(serial,eligibleIds)
+    }
+    LinkDialog {
+        id:gameRemoveDialog
+        objectName:"gameRemoveDialog"; width:Math.min(500,win.width-40)
+        property var record:({})
+        property string serial:""
+        readonly property bool ready:packages.gameRemoval.state==="eligible" && packages.gameRemoval.serial===serial && packages.gameRemoval.record && packages.gameRemoval.record.id===record.id
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Удалить с консоли?"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            Caption { text:gameRemoveDialog.record.title || ""; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            Text { text:packages.gameRemoval.state==="checking"?"Проверяем точные файлы игры…":gameRemoveDialog.ready?"Игра исчезнет из библиотеки. Файлы будут перемещены в резервную папку на консоли; сохранения не удаляются.":packages.gameRemoval.reason || "Удаление недоступно"; color:win.ink; Layout.fillWidth:true; wrapMode:Text.WordWrap; font.pixelSize:14 }
+            RowLayout {
+                Layout.fillWidth:true
+                Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:gameRemoveDialog.reject() }
+                Button {
+                    objectName:"confirmGameRemoval"; text:"Удалить"; enabled:gameRemoveDialog.ready && services.deviceTarget.serial===gameRemoveDialog.serial && win.usbStageSupported
+                    implicitHeight:38; leftPadding:14; rightPadding:14; font.pixelSize:13; font.weight:Font.DemiBold
+                    contentItem:Text { text:"Удалить"; color:parent.enabled?"#fff0f2":win.muted; horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter }
+                    background:Rectangle { radius:9; color:parent.enabled?"#854954":"#232a34" }
+                    onClicked:gameRemoveDialog.accept()
+                }
+            }
+        }
+        onAccepted: if(ready && services.deviceTarget.serial===serial && win.usbStageSupported)packages.removeGameUSB(serial,record.id)
+    }
+    LinkDialog {
+        id:hubConfirm
+        objectName:"hubConfirm"; width:Math.min(480,win.width-40)
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Установить AnberHub"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            Text { text:"Link проверит локальный ARM64-релиз и скопирует файлы AnberHub в Ports. Существующую установку, прошивку, игры и сохранения не перезаписывает."; color:win.ink; font.pixelSize:14; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+            RowLayout { Layout.fillWidth:true; Item { Layout.fillWidth:true } LinkButton { text:"Отмена"; onClicked:hubConfirm.reject() } LinkButton { objectName:"confirmHubInstall"; text:"Установить"; primary:true; onClicked:hubConfirm.accept() } }
+        }
+        onAccepted:if(win.usbStageSupported && !services.deviceTarget.hubPresent)packages.installHubUSB(services.deviceTarget.serial)
+    }
+    LinkDialog {
+        id:installConfirm
         objectName:"installConfirm"
         property var ids:[]
         property var target:({})
         property string destination:""
-        title:"Передать пакеты на консоль?"
-        parent:Overlay.overlay; anchors.centerIn:parent; width:500; modal:true
-        standardButtons:Dialog.Ok|Dialog.Cancel
-        background:Panel { color:"#202a36" }
-        contentItem:Text { text:"Пакетов: "+installConfirm.ids.length+"\nУстройство: "+installConfirm.destination+"\n\nZIP будут проверены и переданы в папку autoinstall. PortMaster завершит установку на консоли."; color:win.ink; wrapMode:Text.WordWrap; font.pixelSize:14 }
+        property string method:"direct"
+        property bool directAllowed:false
+        width:Math.min(500,win.width-40)
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:installConfirm.method==="direct"?"Установка на консоль":"Передача ZIP-пакетов"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            Caption { text:"Пакетов: "+installConfirm.ids.length+" · "+installConfirm.destination; Layout.fillWidth:true; wrapMode:Text.WordWrap; elide:Text.ElideNone }
+            Text { text:installConfirm.method==="direct"?"Link проверит совместимость, зависимости и содержимое каждого пакета, распакует поддерживаемые порты и проверит файлы. Открывать PortMaster не нужно. Если порту нужна особая настройка, установка остановится.":"ZIP будет проверен и скопирован в папку autoinstall. Для установки затем необходимо запустить PortMaster."; color:win.ink; wrapMode:Text.WordWrap; Layout.fillWidth:true; font.pixelSize:14 }
+            RowLayout {
+                visible:installConfirm.target.kind==="adb"; Layout.fillWidth:true; spacing:8
+                LinkButton { text:"Установить напрямую"; selected:installConfirm.method==="direct"; enabled:installConfirm.directAllowed; onClicked:installConfirm.method="direct" }
+                LinkButton { text:"В очередь PortMaster"; selected:installConfirm.method==="stage"; onClicked:installConfirm.method="stage" }
+            }
+            Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
+            RowLayout {
+                Layout.fillWidth:true; Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:installConfirm.reject() }
+                LinkButton { objectName:"confirmInstall"; text:installConfirm.method==="direct"?"Установить":"Перенести"; primary:true; onClicked:installConfirm.accept() }
+            }
+        }
         onAccepted: {
             if(target.kind==="sd") packages.stageSD(ids,target.path)
             else if(target.kind==="wifi") installPasswordDialog.open()
+            else if(target.kind==="adb" && win.usbStageSupported && services.deviceTarget.serial===target.serial) {
+                if(method==="direct")packages.installUSB(ids,target.serial);else packages.stageUSB(ids,target.serial)
+            }
         }
     }
-    Dialog {
-        id: installPasswordDialog
-        title:"Подключение для передачи (SFTP)"
-        parent:Overlay.overlay; anchors.centerIn:parent; width:430; modal:true
-        standardButtons:Dialog.Cancel
-        background:Panel { color:"#202a36" }
+    LinkDialog {
+        id:installPasswordDialog
+        width:Math.min(430,win.width-40)
         contentItem:ColumnLayout {
+            spacing:12
+            LabelText { text:"Подключение для переноса"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
             Caption { text:installConfirm.destination; Layout.fillWidth:true }
-            TextField { id:installPassword; placeholderText:"Пароль SFTP (muos)"; echoMode:TextInput.Password; Layout.fillWidth:true }
-            LinkButton { text:"Передать пакеты"; primary:true; enabled:installPassword.text.length>0; Layout.fillWidth:true; onClicked:{ packages.stageWiFi(installConfirm.ids,installConfirm.target.host,installConfirm.target.port,installPassword.text,installConfirm.target.storage); installPassword.clear(); installPasswordDialog.close() } }
+            LinkField { id:installPassword; placeholderText:"Пароль SFTP"; echoMode:TextInput.Password; Layout.fillWidth:true }
+            RowLayout {
+                Layout.fillWidth:true; Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:installPasswordDialog.reject() }
+                LinkButton { text:"Перенести пакеты"; primary:true; enabled:installPassword.text.length>0; onClicked:{packages.stageWiFi(installConfirm.ids,installConfirm.target.host,installConfirm.target.port,installPassword.text,installConfirm.target.storage);installPasswordDialog.close()} }
+            }
         }
-        onRejected:installPassword.clear()
+        onClosed:installPassword.clear()
     }
-    Dialog {
-        id: fingerprintDialog
+    LinkDialog {
+        id:fingerprintDialog
+        objectName:"fingerprintDialog"
         property bool installRequest:false
         property bool romRequest:false
-        property string deviceAddress: ""
-        property string fingerprint: ""
-        title: "Проверка ключа устройства"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        width: 500
-        closePolicy: Popup.NoAutoClose
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        background: Panel { color: "#202a36" }
-        contentItem: ColumnLayout {
-            spacing: 12
-            Text { text: "Сверьте отпечаток ключа SFTP со своим устройством ("+fingerprintDialog.deviceAddress+"). Подтвердите только если он совпадает."; color: win.ink; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-            TextArea { text: fingerprintDialog.fingerprint; readOnly: true; wrapMode: TextEdit.WrapAnywhere; Layout.fillWidth: true; color: win.accent }
+        property string deviceAddress:""
+        property string fingerprint:""
+        width:Math.min(510,win.width-40)
+        closePolicy:Popup.NoAutoClose
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"Проверка ключа устройства"; font.pixelSize:20; font.weight:Font.Bold; Layout.fillWidth:true }
+            Caption { text:fingerprintDialog.deviceAddress; Layout.fillWidth:true; wrapMode:Text.WrapAnywhere; elide:Text.ElideNone }
+            Text { text:"Сверьте отпечаток ключа с вашей консолью. Подтверждайте только известное устройство."; color:win.ink; wrapMode:Text.WordWrap; Layout.fillWidth:true; font.pixelSize:14 }
+            Rectangle {
+                Layout.fillWidth:true; Layout.preferredHeight:fpText.implicitHeight+24; radius:9; color:"#18222e"; border.color:win.border
+                Text { id:fpText; anchors.left:parent.left; anchors.right:parent.right; anchors.top:parent.top; anchors.margins:12; text:fingerprintDialog.fingerprint; color:win.accent; wrapMode:Text.WrapAnywhere; font.pixelSize:13; textFormat:Text.PlainText }
+            }
+            Rectangle { Layout.fillWidth:true; Layout.preferredHeight:1; color:win.border }
+            RowLayout {
+                Layout.fillWidth:true; Item { Layout.fillWidth:true }
+                LinkButton { text:"Отмена"; onClicked:fingerprintDialog.reject() }
+                LinkButton { objectName:"approveFingerprint"; text:"Подтвердить"; primary:true; onClicked:fingerprintDialog.accept() }
+            }
         }
         onAccepted: fingerprintDialog.romRequest ? romWorkflow.approveFingerprint(true) : fingerprintDialog.installRequest ? packages.approveFingerprint(true) : services.approveFingerprint(true)
         onRejected: fingerprintDialog.romRequest ? romWorkflow.approveFingerprint(false) : fingerprintDialog.installRequest ? packages.approveFingerprint(false) : services.approveFingerprint(false)
@@ -2517,16 +3382,27 @@ ApplicationWindow {
         }
         function onError(message) { if(fingerprintDialog.visible) fingerprintDialog.close(); win.demoMessage(message) }
     }
-    Dialog {
-        id: notice
-        objectName: "mainNotice"
-        property alias text: noticeText.text
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        padding: 20
-        width: 420
-        background: Panel { color: "#202a36" }
-        contentItem: Column { spacing: 15; Text { id: noticeText; width: parent.width; color: win.ink; wrapMode: Text.WordWrap; font.pixelSize: 14 } LinkButton { text: "OK"; primary: true; onClicked: notice.close() } }
+    LinkDialog {
+        id:notice
+        objectName:"mainNotice"
+        property alias text:noticeText.text
+        property string detail:""
+        width:Math.min(460,win.width-40)
+        contentItem:ColumnLayout {
+            spacing:13
+            LabelText { text:"AnberHub Link"; font.pixelSize:19; font.weight:Font.Bold; Layout.fillWidth:true }
+            Text { id:noticeText; Layout.fillWidth:true; color:win.ink; wrapMode:Text.WrapAtWordBoundaryOrAnywhere; font.pixelSize:14; textFormat:Text.PlainText }
+            ColumnLayout {
+                visible:!!notice.detail
+                Layout.fillWidth:true; spacing:6
+                Caption { text:"Резервная папка"; color:win.accent; Layout.fillWidth:true }
+                Rectangle {
+                    Layout.fillWidth:true; Layout.preferredHeight:noticePath.implicitHeight+18
+                    radius:7; color:"#131b24"; border.color:win.border
+                    TextEdit { id:noticePath; anchors.fill:parent; anchors.margins:9; text:notice.detail; color:win.ink; font.pixelSize:12; font.family:"Consolas"; readOnly:true; selectByMouse:true; wrapMode:TextEdit.WrapAnywhere; textFormat:TextEdit.PlainText }
+                }
+            }
+            RowLayout { Layout.fillWidth:true; Item { Layout.fillWidth:true } LinkButton { text:"Закрыть"; primary:true; onClicked:notice.close() } }
+        }
     }
 }
