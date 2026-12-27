@@ -35,7 +35,11 @@ class Watchlist(QObject):
             if not match or ident!=f"rf:{match[1]}:{match[2]}":return None
             title=item.get("title","");kind=item.get("kind","");art=item.get("art","")
             if not isinstance(title,str) or not title.strip():return None
+            genres=item.get("genres",[])
+            genres=[g.strip()[:100] for g in genres[:16] if isinstance(g,str) and g.strip()] if isinstance(genres,list) else []
+            rom_type=item.get("romType","")
             return dict(id=ident,title=title.strip()[:220],source="RomsFun",
+                        canonicalPlatform=match[1],genres=genres,romType=rom_type.strip()[:100] if isinstance(rom_type,str) else "",
                         kind=kind[:100] if isinstance(kind,str) else "",
                         info=url,art=art if isinstance(art,str) and COVER.fullmatch(art) else "",
                         status="Metadata only",compat="Not verified",size="-",package="",

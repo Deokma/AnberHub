@@ -203,11 +203,14 @@ def get_games(platform, label, page=1, loader=fetch, *, include_counts=False):
     if not re.fullmatch(SLUG,platform) or type(page) is not int or not 1<=page<=9999:
         raise ValueError("Invalid platform or page")
     parser=Cards("games", platform, page)
-    parser.feed(loader(f"{BASE}/roms/{platform}/"+("" if page==1 else f"page/{page}/")))
+    html=loader(f"{BASE}/roms/{platform}/"+("" if page==1 else f"page/{page}/"))
+    parser.feed(html)
+    metadata=CardMetadata();metadata.feed(html)
     entries=[]
     for item in list(parser.items.values())[:100]:
         canonical=item["canonicalPlatform"]
-        entries.append(dict(item, id=f"rf:{canonical}:{item['slug']}", source="RomsFun",
+        entry_id=f"rf:{canonical}:{item['slug']}"
+        entries.append(dict(item, **metadata.items.get(entry_id,{}), id=entry_id, source="RomsFun",
             kind=label, status="Metadata only", compat="Not verified", size="-", package="",
             required="", downloadable=False, ready=False, bridge=False, color="#375b67"))
     total=parser.total
@@ -230,3 +233,156 @@ def get_games(platform, label, page=1, loader=fetch, *, include_counts=False):
             if len(entries)==min(PAGE_SIZE,max(0,total-offset)):
                 start,end=offset+1,offset+len(entries)
     return (entries,has_next,total,start,end) if include_counts else (entries,has_next)
+
+# The site's public game page uses /download/<game-slug>-<id> for an
+# intermediate HTML metadata page. Never follow its actual file-result links.
+_DETAIL = re.compile(re.escape(BASE) + r"/download/(" + SLUG + r")-([0-9]{1,12})")
+_VOID = {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
+
+
+class AvailabilityPage(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack=[]
+        self.unavailable=False
+        self.detail_pages=set()
+        self.normal_heading=False
+        self.listed=False
+
+    def handle_starttag(self,tag,attrs):
+        at=dict(attrs)
+        hidden=(bool(self.stack and self.stack[-1]["hidden"]) or tag in {"script","style","svg","head","template","noscript"}
+                or "hidden" in at or at.get("aria-hidden")=="true"
+                or "hidden" in (at.get("class") or "").split()
+                or bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)",at.get("style") or "",re.I)))
+        if tag in _VOID:return
+        if tag=="table":
+            # Only the table following the exact download-list heading.
+            table_scope=self.normal_heading and not hidden
+            self.normal_heading=False
+        else:table_scope=False
+        self.stack.append(dict(tag=tag,hidden=hidden,text=[],
+            href=at.get("href") or "",disabled="disabled" in at or at.get("aria-disabled")=="true",
+            scope=table_scope,cells=[],linked=False,headers=False))
+
+    def handle_data(self,data):
+        if not self.stack or self.stack[-1]["hidden"]:return
+        for n in self.stack:
+            if n["tag"] in {"p","a","h2","h3","td","th"} and len(n["text"])<256:
+                n["text"].append(data[:512])
+
+    def handle_endtag(self,tag):
+        idx=next((x for x in range(len(self.stack)-1,-1,-1) if self.stack[x]["tag"]==tag),None)
+        if idx is None:return
+        node=self.stack[idx]
+        self.stack=self.stack[:idx]
+        if node["hidden"]:return
+        label=" ".join("".join(node["text"]).split())
+        if tag=="p" and label.casefold() in {"sorry. content not available.","sorry. content not available"}:
+            self.unavailable=True
+        if tag in {"h2","h3"}:
+            self.normal_heading=label.casefold()=="normal download links"
+        if tag=="a" and not node["disabled"] and label:
+            url=_url(node["href"])
+            if label.casefold()=="download rom" and _DETAIL.fullmatch(url):
+                self.detail_pages.add(url)
+            # Merely detect a link in the filename column; do not retain its
+            # target URL, follow it, or use it for an automatic downloader.
+            elif node["href"] and not node["href"].startswith("#") and url.startswith("https://"):
+                cell=next((n for n in reversed(self.stack) if n["tag"]=="td"),None)
+                if cell is not None:cell["linked"]=True
+        if tag in {"td","th"}:
+            row=next((n for n in reversed(self.stack) if n["tag"]=="tr"),None)
+            if row is not None:row["cells"].append((label,node["linked"]))
+        if tag=="tr":
+            table=next((n for n in reversed(self.stack) if n["tag"]=="table"),None)
+            if not table or not table["scope"]:return
+            cells=node["cells"]
+            if [x[0].casefold() for x in cells]==["filename","type","size"]:
+                table["headers"]=True
+            elif (table["headers"] and len(cells)==3 and cells[0][0] and cells[0][1]
+                  and cells[1][0] and re.fullmatch(r"[0-9]+(?:[.,][0-9]+)?\s*(?:B|KB|MB|GB|K|M|G)",cells[2][0],re.I)):
+                self.listed=True
+
+
+def fetch_availability_page(url):
+    """Fetch only a verified public intermediary HTML page, never a file."""
+    if not _DETAIL.fullmatch(url):
+        raise ValueError("Invalid intermediate metadata URL")
+    op=build_opener(NoRedirect())
+    headers={"User-Agent":"AnberHub-Link/2","Accept":"text/html"}
+    def verify(r):
+        if r.headers.get_content_type()!="text/html" or r.headers.get("Content-Disposition"):
+            raise ValueError("Expected HTML metadata, not attachment")
+    with op.open(Request(url,headers=headers,method="HEAD"),timeout=10) as r:
+        verify(r)
+    with op.open(Request(url,headers=headers),timeout=10) as r:
+        verify(r)
+        data=r.read(MAX_HTML+1)
+        if len(data)>MAX_HTML:
+            raise ValueError("Metadata limit exceeded")
+        return data.decode("utf-8","replace")
+
+
+def source_availability(game_html, game_url="", loader=fetch_availability_page):
+    """Source claim only: does not prove availability of any downloadable file."""
+    page=AvailabilityPage();page.feed(game_html)
+    if page.unavailable:return ("unavailable","explicit_unavailable")
+    m=GAME.fullmatch(game_url)
+    paths={url for url in page.detail_pages if m and _DETAIL.fullmatch(url)[1]==m[2]}
+    if len(paths)!=1:return ("unknown","missing_verified_link")
+    try:
+        detail=AvailabilityPage();detail.feed(loader(next(iter(paths))))
+    except Exception:
+        return ("unknown","metadata_error")
+    if detail.unavailable:return ("unavailable","explicit_unavailable")
+    if detail.listed:return ("available","listed_links")
+    return ("unknown","missing_verified_link")
+
+
+class CardMetadata(HTMLParser):
+    """Only explicit genre/type labels from the same public result card."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack=[]
+        self.items={}
+
+    def handle_starttag(self,tag,attrs):
+        at=dict(attrs);classes=set((at.get("class") or "").split())
+        if tag in _VOID:return
+        inside=bool(self.stack and self.stack[-1]["inside"]) or "rf-results" in classes
+        hidden=bool(self.stack and self.stack[-1]["hidden"]) or tag in {"script","style","svg","template","noscript"}
+        card=tag=="div" and inside and "rf-li" in classes and not hidden
+        node=dict(tag=tag,inside=inside,hidden=hidden,card=card,genre="rf-li-genre" in classes,
+                  capture="",text=[],id="",genres=[],romType="")
+        if tag=="a" and inside and not hidden:
+            parent=next((x for x in reversed(self.stack) if x["card"]),None)
+            if parent is not None:
+                m=GAME.fullmatch(_url(at.get("href")))
+                if m and ("rf-li-th" in classes):
+                    parent["id"]=f"rf:{m[1]}:{m[2]}"
+                if "rf-type-chip" in classes:
+                    node["capture"]="romType"
+                elif any(x["genre"] for x in self.stack):
+                    node["capture"]="genres"
+        self.stack.append(node)
+
+    def handle_data(self,data):
+        if self.stack and not self.stack[-1]["hidden"]:
+            for node in self.stack:
+                if node["capture"] and len(node["text"])<16:
+                    node["text"].append(data[:100])
+
+    def handle_endtag(self,tag):
+        idx=next((i for i in range(len(self.stack)-1,-1,-1) if self.stack[i]["tag"]==tag),None)
+        if idx is None:return
+        node=self.stack[idx];self.stack=self.stack[:idx]
+        if node["hidden"]:return
+        if node["capture"]:
+            parent=next((x for x in reversed(self.stack) if x["card"]),None)
+            label=_text("".join(node["text"]))[:100]
+            if parent is not None and label:
+                if node["capture"]=="romType":parent["romType"]=label
+                elif label not in parent["genres"] and len(parent["genres"])<16:parent["genres"].append(label)
+        if node["card"] and node["id"]:
+            self.items[node["id"]]={k:node[k] for k in ("genres","romType") if node[k]}
