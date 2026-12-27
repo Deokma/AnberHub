@@ -32,6 +32,8 @@ _RAW = {
     "gbc": (".gbc",),
     "gba": (".gba",),
     "megadrive": (".md",".gen",".smd",".bin"),
+    "mastersystem": (".sms",),
+    "gamegear": (".gg",),
     "sega32x": (".32x",".bin",".md"),
     "n64": (".n64",".z64",".v64"),
     "nds": (".nds",),
@@ -47,6 +49,8 @@ _ALIASES = {
     "gbc":"gbc","game-boy-color":"gbc",
     "gba":"gba","game-boy-advance":"gba",
     "megadrive":"megadrive","mega-drive":"megadrive","genesis":"megadrive","sega-genesis":"megadrive",
+    "mastersystem":"mastersystem","master-system":"mastersystem","sega-master-system":"mastersystem",
+    "gamegear":"gamegear","game-gear":"gamegear","sega-game-gear":"gamegear",
     "32x":"sega32x","sega-32x":"sega32x","sega32x":"sega32x",
     "n64":"n64","nintendo-64":"n64",
     "nds":"nds","nintendods":"nds","nintendo-ds":"nds",
@@ -61,6 +65,7 @@ _MUOS_EXISTING = {
     "nes":"Nintendo NES - Famicom","snes":"Nintendo SNES - SFC",
     "gb":"Nintendo Game Boy","gbc":"Nintendo Game Boy Color","gba":"Nintendo Game Boy Advance",
     "megadrive":"Sega Mega Drive - Genesis","sega32x":"Sega 32X",
+    "mastersystem":"Sega Master System","gamegear":"Sega Game Gear",
     "n64":"Nintendo N64","nds":"Nintendo DS","pcengine":"NEC PC Engine",
     "ngpc":"SNK Neo Geo Pocket - Color","wonderswan":"Bandai WonderSwan Color","vb":"Nintendo Virtual Boy",
 }
@@ -132,6 +137,11 @@ def _load_specs():
         result[sid]=RomSpec(sid,row["name"],extensions,
             int(row["max_size_mb"])*1024**2,candidates,
             transport._component(launch["core"]),row["emulator_hint"],_BIOS.get(sid,()))
+    # Desktop-only raw cartridge profiles; do not alter the console app's
+    # systems.json. KNULLI exposes distinct ROM folders and Genesis Plus GX.
+    for sid,name in (("mastersystem","Sega Master System"),("gamegear","Sega Game Gear")):
+        result[sid]=RomSpec(sid,name,_RAW[sid],8*1024**2,(sid,),
+            "genesis_plus_gx_libretro.so","Genesis Plus GX",())
     return result
 
 
